@@ -26,6 +26,7 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm run test:tsd
+      - run: npm run test:typings-consumer
       - run: npm run test:cov || npm run test:cov || npm run test:cov
       - run: npm run test:cluster
       - name: Coveralls
