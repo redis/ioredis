@@ -44,6 +44,7 @@
   },
   "dependencies": {
     "@ioredis/commands": "2.4.0",
+    "@types/redis-errors": "^1.2.1",
     "debug": "4.4.3",
     "denque": "2.1.0",
     "redis-errors": "1.2.0",
@@ -60,7 +61,6 @@
     "@types/debug": "^4.1.5",
     "@types/mocha": "^9.1.0",
     "@types/node": "^20.11.16",
-    "@types/redis-errors": "^1.2.1",
     "@types/sinon": "^10.0.11",
     "@typescript-eslint/eslint-plugin": "^6.21.0",
     "@typescript-eslint/parser": "^6.21.0",
