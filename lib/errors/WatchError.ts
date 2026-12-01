@@ -1,4 +1,4 @@
-import { AbortError } from "redis-errors";
+import { AbortError } from "./AbortError";
 
 /**
  * Rejects a MULTI/EXEC transaction whose WATCH was invalidated by a Smart
