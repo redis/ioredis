@@ -125,16 +125,7 @@ describe("ConnectionPool", () => {
       expect(stub.firstCall.args[1]).to.eql(false);
     });
 
-    it("remove the node immediately instead of waiting for 'end' event", () => {
-      const pool = new ConnectionPool({});
-      pool.reset([{ host: "127.0.0.1", port: 300001 }]);
-      expect(pool.getNodes().length).to.eql(1);
-
-      pool.reset([]);
-      expect(pool.getNodes().length).to.eql(0);
-    });
-
-    it("emits -node and drain when the pool is emptied, without waiting for 'end' event", () => {
+    it("removes the node and emits -node and drain immediately instead of waiting for 'end' event", () => {
       const pool = new ConnectionPool({});
       const redis = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
       sinon.stub(redis, "disconnect");
@@ -148,7 +139,14 @@ describe("ConnectionPool", () => {
 
       pool.reset([]);
 
+      expect(pool.getNodes().length).to.eql(0);
       expect(removed).to.eql([[redis, "127.0.0.1:30001"]]);
+      expect(drains).to.eql(1);
+
+      // An empty pool has nothing left to report
+      pool.reset([]);
+
+      expect(removed).to.have.lengthOf(1);
       expect(drains).to.eql(1);
     });
 
