@@ -68,6 +68,10 @@ const debug = Debug("cluster");
 // wrapped again when they are resent on their own.
 const REJECT_OVERWRITTEN_PROMISES = new WeakSet<Promise<unknown>>();
 
+// The connection attempt (connectionEpoch) in which each command was last
+// written to a node. See handleError().
+const COMMAND_EPOCHS = new WeakMap<Command, number>();
+
 type OfflineQueueItem = {
   command: Command;
   stream: WriteableStream;
@@ -130,8 +134,12 @@ class Cluster<
   private shardedSubscribers: ClusterSubscriberGroup;
   private slotsTimer: ReturnType<typeof setTimeout> | null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null;
-  private isRefreshing = false;
-  private _refreshSlotsCacheCallbacks = [];
+  /**
+   * The slots refresh in progress, if any: the connection attempt that
+   * started it and the callbacks waiting for it.
+   */
+  private slotsRefresh: { epoch: number; callbacks: Callback<void>[] } | null =
+    null;
   private _autoPipelines: Map<string, typeof Pipeline> = new Map();
   private _runningAutoPipelines: Set<string> = new Set();
   private _readyDelayedCallbacks: Callback[] = [];
@@ -144,6 +152,13 @@ class Cluster<
    * connection.
    */
   private connectionEpoch = 0;
+
+  /**
+   * The connectionEpoch when the connection pool last drained. setStatus()
+   * emits on the next tick, so the "close" of a drain can reach the listeners
+   * of a connect() made in between.
+   */
+  private drainEpoch = 0;
 
   /**
    * Creates an instance of Cluster.
@@ -276,6 +291,7 @@ class Cluster<
       if (this.status === "end") {
         return;
       }
+      this.drainEpoch = this.connectionEpoch;
       this.setStatus("close");
     });
     this.connectionPool.on("nodeError", (error, key) => {
@@ -371,10 +387,10 @@ class Cluster<
             resolve();
           };
 
-          let closeListener: () => void = undefined;
+          let refreshed = false;
           const refreshListener = () => {
+            refreshed = true;
             this.invokeReadyDelayedCallbacks(undefined);
-            this.removeListener("close", closeListener);
             this.manuallyClosing = false;
             this.setStatus("connect");
             // Startup nodes have no authoritative role metadata until the
@@ -388,14 +404,24 @@ class Cluster<
             }
             if (this.options.enableReadyCheck) {
               this.readyCheck((err, fail) => {
+                if (
+                  this.connectionEpoch !== epoch ||
+                  this.status !== "connect"
+                ) {
+                  // disconnect() or a newer connect() came first.
+                  debug(
+                    "discard the ready check because the status changed to %s",
+                    this.status
+                  );
+                  reject(new RedisError("Connection is aborted"));
+                  return;
+                }
                 if (err || fail) {
                   debug(
                     "Ready check failed (%s). Reconnecting...",
                     err || fail
                   );
-                  if (this.status === "connect") {
-                    this.disconnect(true);
-                  }
+                  this.disconnect(true);
                 } else {
                   readyHandler();
                 }
@@ -405,17 +431,37 @@ class Cluster<
             }
           };
 
-          closeListener = () => {
-            const error = new Error("None of startup nodes is available");
+          const closeListener = () => {
+            if (this.connectionEpoch !== epoch) {
+              // A newer connect() has taken over.
+              if (!refreshed) {
+                this.removeListener("refresh", refreshListener);
+                reject(
+                  new RedisError(
+                    "Connection is discarded because a new connection is made"
+                  )
+                );
+              }
+              return;
+            }
+            if (this.drainEpoch !== epoch) {
+              // The pool drained before this attempt started, for example
+              // when connect() follows disconnect() in the same tick.
+              this.once("close", closeListener);
+              return;
+            }
+            if (!refreshed) {
+              const error = new Error("None of startup nodes is available");
 
-            this.removeListener("refresh", refreshListener);
-            this.invokeReadyDelayedCallbacks(error);
-            reject(error);
+              this.removeListener("refresh", refreshListener);
+              this.invokeReadyDelayedCallbacks(error);
+              reject(error);
+            }
+            this.handleCloseEvent();
           };
 
           this.once("refresh", refreshListener);
           this.once("close", closeListener);
-          this.once("close", this.handleCloseEvent.bind(this));
 
           this.refreshSlotsCache((err) => {
             if (err && err.message === ClusterAllFailedError.defaultMessage) {
@@ -603,23 +649,29 @@ class Cluster<
    * @ignore
    */
   refreshSlotsCache(callback?: Callback<void>): void {
-    if (callback) {
-      this._refreshSlotsCacheCallbacks.push(callback);
-    }
-
-    if (this.isRefreshing) {
+    // A refresh started by an earlier connection attempt can't be joined:
+    // getInfoFromNode() discards its result.
+    if (this.slotsRefresh?.epoch === this.connectionEpoch) {
+      if (callback) {
+        this.slotsRefresh.callbacks.push(callback);
+      }
       return;
     }
 
-    this.isRefreshing = true;
+    const refresh = {
+      epoch: this.connectionEpoch,
+      callbacks: callback ? [callback] : [],
+    };
+    this.slotsRefresh = refresh;
 
     const _this = this;
     const wrapper = (error?: Error) => {
-      this.isRefreshing = false;
-      for (const callback of this._refreshSlotsCacheCallbacks) {
+      if (this.slotsRefresh === refresh) {
+        this.slotsRefresh = null;
+      }
+      for (const callback of refresh.callbacks) {
         callback(error);
       }
-      this._refreshSlotsCacheCallbacks = [];
     };
 
     const nodes = shuffle(this.connectionPool.getNodes());
@@ -638,6 +690,9 @@ class Cluster<
       const key = `${node.options.host}:${node.options.port}`;
       debug("getting slot cache from %s", key);
       _this.getInfoFromNode(node, function (err) {
+        if (_this.connectionEpoch !== refresh.epoch) {
+          return wrapper(new Error("Cluster is disconnected."));
+        }
         switch (_this.status) {
           case "close":
           case "end":
@@ -709,57 +764,62 @@ class Cluster<
       const reject = command.reject;
       command.reject = function (err) {
         const partialTry = tryConnection.bind(null, true);
-        _this.handleError(err, ttl, {
-          moved: function (slot, key) {
-            debug("command %s is moved to %s", command.name, key);
-            targetSlot = Number(slot);
-            if (_this.slots[slot]) {
-              _this.slots[slot][0] = key;
-            } else {
-              _this.slots[slot] = [key];
-            }
-            _this._groupsBySlot[slot] =
-              _this._groupsIds[_this.slots[slot].join(";")];
-            const mapped = _this.natMapper(key);
-            const mappedKey = getNodeKey(mapped);
-            if (
-              lastRedis &&
-              getNodeKey(lastRedis.options as RedisOptions) === mappedKey &&
-              _this.connectionPool.getInstanceByKey(mappedKey) === lastRedis
-            ) {
-              // The redirect points back at the connection that returned
-              // the error, so it is stale (e.g. the endpoint is a proxy
-              // whose backing server changed) and retrying on it would
-              // loop forever. Replace it with a fresh one, unless another
-              // command already did — then reuse the replacement.
-              debug(
-                "MOVED redirect points back at %s; recreating its connection",
-                mappedKey
-              );
-              _this.connectionPool.recreate(mapped);
-            } else {
+        _this.handleError(
+          err,
+          ttl,
+          {
+            moved: function (slot, key) {
+              debug("command %s is moved to %s", command.name, key);
+              targetSlot = Number(slot);
+              if (_this.slots[slot]) {
+                _this.slots[slot][0] = key;
+              } else {
+                _this.slots[slot] = [key];
+              }
+              _this._groupsBySlot[slot] =
+                _this._groupsIds[_this.slots[slot].join(";")];
+              const mapped = _this.natMapper(key);
+              const mappedKey = getNodeKey(mapped);
+              if (
+                lastRedis &&
+                getNodeKey(lastRedis.options as RedisOptions) === mappedKey &&
+                _this.connectionPool.getInstanceByKey(mappedKey) === lastRedis
+              ) {
+                // The redirect points back at the connection that returned
+                // the error, so it is stale (e.g. the endpoint is a proxy
+                // whose backing server changed) and retrying on it would
+                // loop forever. Replace it with a fresh one, unless another
+                // command already did — then reuse the replacement.
+                debug(
+                  "MOVED redirect points back at %s; recreating its connection",
+                  mappedKey
+                );
+                _this.connectionPool.recreate(mapped);
+              } else {
+                _this.connectionPool.findOrCreate(mapped);
+              }
+              tryConnection();
+              debug("refreshing slot caches... (triggered by MOVED error)");
+              _this.refreshSlotsCache();
+            },
+            ask: function (slot, key) {
+              debug("command %s is required to ask %s:%s", command.name, key);
+              const mapped = _this.natMapper(key);
               _this.connectionPool.findOrCreate(mapped);
-            }
-            tryConnection();
-            debug("refreshing slot caches... (triggered by MOVED error)");
-            _this.refreshSlotsCache();
+              tryConnection(false, `${mapped.host}:${mapped.port}`);
+            },
+            tryagain: partialTry,
+            clusterDown: partialTry,
+            connectionClosed: partialTry,
+            maxRedirections: function (redirectionError) {
+              reject.call(command, redirectionError);
+            },
+            defaults: function () {
+              reject.call(command, err);
+            },
           },
-          ask: function (slot, key) {
-            debug("command %s is required to ask %s:%s", command.name, key);
-            const mapped = _this.natMapper(key);
-            _this.connectionPool.findOrCreate(mapped);
-            tryConnection(false, `${mapped.host}:${mapped.port}`);
-          },
-          tryagain: partialTry,
-          clusterDown: partialTry,
-          connectionClosed: partialTry,
-          maxRedirections: function (redirectionError) {
-            reject.call(command, redirectionError);
-          },
-          defaults: function () {
-            reject.call(command, err);
-          },
-        });
+          command
+        );
       };
 
       const redirection = command.redirection;
@@ -777,6 +837,7 @@ class Cluster<
     tryConnection();
 
     function tryConnection(random?: boolean, asking?: string) {
+      COMMAND_EPOCHS.delete(command);
       if (_this.status === "end") {
         command.reject(new AbortError("Cluster is ended."));
         return;
@@ -943,6 +1004,7 @@ class Cluster<
       }
 
       lastRedis = redis;
+      COMMAND_EPOCHS.set(command, _this.connectionEpoch);
       if (asking) {
         const himportBinding = getHimportBinding(redis);
         const managedSet =
@@ -1012,7 +1074,15 @@ class Cluster<
   /**
    * @ignore
    */
-  handleError(error: Error, ttl: { value?: any }, handlers) {
+  handleError(error: Error, ttl: { value?: any }, handlers, command?: Command) {
+    const epoch = command ? COMMAND_EPOCHS.get(command) : undefined;
+    if (epoch !== undefined && epoch !== this.connectionEpoch) {
+      // The command was written to a node of an earlier connection attempt
+      // (for example, before disconnect() and connect()), so it may already
+      // have run: report the error instead of retrying on the new nodes.
+      handlers.defaults();
+      return;
+    }
     if (typeof ttl.value === "undefined") {
       ttl.value = this.options.maxRedirections;
     } else {
@@ -1228,6 +1298,8 @@ class Cluster<
       return callback(new Error("Node is disconnected"));
     }
 
+    const epoch = this.connectionEpoch;
+
     // Use a duplication of the connection to avoid
     // timeouts when the connection is in the blocking
     // mode (e.g. waiting for BLPOP).
@@ -1258,14 +1330,17 @@ class Cluster<
           return callback(err);
         }
         if (
+          this.connectionEpoch !== epoch ||
           this.status === "disconnecting" ||
           this.status === "close" ||
           this.status === "end"
         ) {
           debug(
-            "ignore CLUSTER.SLOTS results (count: %d) since cluster status is %s",
+            "ignore CLUSTER.SLOTS results (count: %d) since cluster status is %s (connection attempt %d, now %d)",
             result.length,
-            this.status
+            this.status,
+            epoch,
+            this.connectionEpoch
           );
           callback();
           return;

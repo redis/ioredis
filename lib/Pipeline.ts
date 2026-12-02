@@ -201,35 +201,40 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           _this.exec();
         };
         const cluster = this.redis as Cluster;
-        cluster.handleError(commonError, this.leftRedirections, {
-          moved: function (slot: number, key: string) {
-            _this.preferKey = key;
-            if (cluster.slots[slot]) {
-              if (cluster.slots[slot][0] !== key) {
+        cluster.handleError(
+          commonError,
+          this.leftRedirections,
+          {
+            moved: function (slot: number, key: string) {
+              _this.preferKey = key;
+              if (cluster.slots[slot]) {
+                if (cluster.slots[slot][0] !== key) {
+                  cluster.slots[slot] = [key];
+                }
+              } else {
                 cluster.slots[slot] = [key];
               }
-            } else {
-              cluster.slots[slot] = [key];
-            }
-            cluster._groupsBySlot[slot] =
-              cluster._groupsIds[cluster.slots[slot].join(";")];
-            cluster.refreshSlotsCache();
-            _this.exec();
+              cluster._groupsBySlot[slot] =
+                cluster._groupsIds[cluster.slots[slot].join(";")];
+              cluster.refreshSlotsCache();
+              _this.exec();
+            },
+            ask: function (_slot: string, key: string) {
+              _this.preferKey = key;
+              _this.exec();
+            },
+            tryagain: exec,
+            clusterDown: exec,
+            connectionClosed: exec,
+            maxRedirections: () => {
+              matched = false;
+            },
+            defaults: () => {
+              matched = false;
+            },
           },
-          ask: function (_slot: string, key: string) {
-            _this.preferKey = key;
-            _this.exec();
-          },
-          tryagain: exec,
-          clusterDown: exec,
-          connectionClosed: exec,
-          maxRedirections: () => {
-            matched = false;
-          },
-          defaults: () => {
-            matched = false;
-          },
-        });
+          queue[0]
+        );
         if (matched) {
           return;
         }
