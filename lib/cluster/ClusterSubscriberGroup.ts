@@ -40,7 +40,7 @@ export default class ClusterSubscriberGroup {
   // Subscribers with a pending "ready" listener that will resubscribe them.
   private subscribersAwaitingReady: WeakSet<ShardedSubscriber> = new WeakSet();
 
-  // Only latest pending reset kept; throttled by refreshSlotsCache's in-flight refresh + backoff delay
+  // Only latest pending reset kept; throttled by refreshSlotsCache's isRefreshing + backoff delay
   private isResetting = false;
   private pendingReset: { slots: string[][]; nodes: any[] } | null = null;
 

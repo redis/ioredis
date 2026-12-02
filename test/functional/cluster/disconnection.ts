@@ -11,9 +11,7 @@ describe("disconnection", () => {
   });
 
   it("should clear all timers on disconnect", (done) => {
-    const server = new MockServer(30000, undefined, [
-      [0, 16383, ["127.0.0.1", 30000]],
-    ]);
+    const server = new MockServer(30000);
 
     const setIntervalCalls = sinon.spy(global, "setInterval");
     const clearIntervalCalls = sinon.spy(global, "clearInterval");
