@@ -1464,7 +1464,7 @@ cluster
 | reconnecting | emits after `close` when a reconnection will be made. The argument of the event is the time (in ms) before reconnecting.                                                                                   |
 | end          | emits after `close` when no more reconnections will be made.                                                                                                                                               |
 | +node        | emits when a new node is connected.                                                                                                                                                                        |
-| -node        | emits when a node is disconnected.                                                                                                                                                                         |
+| -node        | emits when a node is removed from the pool. Its connection may still be closing.                                                                                                                           |
 | node error   | emits when an error occurs when connecting to a node. The second argument indicates the address of the node.                                                                                               |
 
 ### Password
