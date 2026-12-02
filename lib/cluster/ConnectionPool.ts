@@ -141,13 +141,17 @@ export default class ConnectionPool extends EventEmitter {
       this.nodes[readOnly ? "slave" : "master"][key] = redis;
 
       redis.once("end", () => {
-        if (this.nodes.all[key] && this.nodes.all[key] !== redis) {
-          // The node was recreated (see `recreate`); leave the new one alone.
+        if (this.nodes.all[key] !== redis) {
+          // The node was already removed (see `reset`) or replaced (see
+          // `recreate`), and that removal was reported then. Its late "end"
+          // must neither remove a replacement nor drain a pool that a new
+          // connection attempt has started to refill.
           return;
         }
         this.removeNode(key);
+        const drained = !Object.keys(this.nodes.all).length;
         this.emit("-node", redis, key);
-        if (!Object.keys(this.nodes.all).length) {
+        if (drained && !Object.keys(this.nodes.all).length) {
           this.emit("drain");
         }
       });
@@ -203,17 +207,33 @@ export default class ConnectionPool extends EventEmitter {
       }
     });
 
+    const removedNodes: Array<[NodeKey, Redis]> = [];
     Object.keys(this.nodes.all).forEach((key) => {
       if (!newNodes[key]) {
         debug("Disconnect %s because the node does not hold any slot", key);
-        this.nodes.all[key].disconnect();
+        const redis = this.nodes.all[key];
         this.removeNode(key);
+        redis.disconnect();
+        removedNodes.push([key, redis]);
       }
     });
     Object.keys(newNodes).forEach((key) => {
       const node = newNodes[key];
       this.findOrCreate(node, node.readOnly);
     });
+
+    // Report the removals now rather than on each node's "end", which may
+    // arrive after the cluster has already started reconnecting.
+    removedNodes.forEach(([key, redis]) => {
+      this.emit("-node", redis, key);
+    });
+    if (
+      removedNodes.length &&
+      !nodes.length &&
+      !Object.keys(this.nodes.all).length
+    ) {
+      this.emit("drain");
+    }
   }
 
   /**

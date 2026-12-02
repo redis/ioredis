@@ -133,5 +133,109 @@ describe("ConnectionPool", () => {
       pool.reset([]);
       expect(pool.getNodes().length).to.eql(0);
     });
+
+    it("emits -node and drain when the pool is emptied, without waiting for 'end' event", () => {
+      const pool = new ConnectionPool({});
+      const redis = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      sinon.stub(redis, "disconnect");
+
+      const removed = [];
+      let drains = 0;
+      pool.on("-node", (node, key) => removed.push([node, key]));
+      pool.on("drain", () => {
+        drains++;
+      });
+
+      pool.reset([]);
+
+      expect(removed).to.eql([[redis, "127.0.0.1:30001"]]);
+      expect(drains).to.eql(1);
+    });
+
+    it("does not emit drain when the pool keeps some nodes", () => {
+      const pool = new ConnectionPool({});
+      const removedRedis = pool.findOrCreate({
+        host: "127.0.0.1",
+        port: 30001,
+      });
+      pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(removedRedis, "disconnect");
+
+      const removed = [];
+      let drained = false;
+      pool.on("-node", (node, key) => removed.push([node, key]));
+      pool.on("drain", () => {
+        drained = true;
+      });
+
+      pool.reset([{ host: "127.0.0.1", port: 30002 }]);
+
+      expect(removed).to.eql([[removedRedis, "127.0.0.1:30001"]]);
+      expect(drained).to.eql(false);
+    });
+
+    it("ignores the late 'end' event of a removed node when the pool is empty", () => {
+      const pool = new ConnectionPool({});
+      const removedRedis = pool.findOrCreate({
+        host: "127.0.0.1",
+        port: 30001,
+      });
+      sinon.stub(removedRedis, "disconnect");
+      pool.reset([]);
+
+      const removed = [];
+      let drained = false;
+      pool.on("-node", (node, key) => removed.push([node, key]));
+      pool.on("drain", () => {
+        drained = true;
+      });
+
+      removedRedis.emit("end");
+
+      expect(removed).to.eql([]);
+      expect(drained).to.eql(false);
+    });
+
+    it("emits drain once when a -node listener empties the pool during reset", () => {
+      const pool = new ConnectionPool({});
+      const removedRedis = pool.findOrCreate({
+        host: "127.0.0.1",
+        port: 30001,
+      });
+      const keptRedis = pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(removedRedis, "disconnect");
+      sinon.stub(keptRedis, "disconnect");
+
+      let drains = 0;
+      pool.on("drain", () => {
+        drains++;
+      });
+      pool.once("-node", () => {
+        pool.reset([]);
+      });
+
+      pool.reset([{ host: "127.0.0.1", port: 30002 }]);
+
+      expect(drains).to.eql(1);
+    });
+
+    it("emits drain once when a -node listener empties the pool during node end", () => {
+      const pool = new ConnectionPool({});
+      const endedRedis = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      const otherRedis = pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(otherRedis, "disconnect");
+
+      let drains = 0;
+      pool.on("drain", () => {
+        drains++;
+      });
+      pool.once("-node", () => {
+        pool.reset([]);
+      });
+
+      endedRedis.emit("end");
+
+      expect(drains).to.eql(1);
+    });
   });
 });

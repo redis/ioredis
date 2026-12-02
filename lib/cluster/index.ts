@@ -1122,8 +1122,8 @@ class Cluster<
    * resolving the startup nodes. connect() has not registered its "close"
    * listeners yet, so in two cases nothing else would move the cluster out of
    * its current status:
-   * - "close": the late "end" of a node removed by a previous disconnection
-   *   made the pool emit "drain";
+   * - "close": the pool emitted "drain" (for example, a node left over from
+   *   an in-progress quit() finished closing, or disconnect() emptied it);
    * - "disconnecting" with an empty pool: disconnect() or quit() was called,
    *   and no node is left to emit "drain".
    */
