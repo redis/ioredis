@@ -1,3 +1,14 @@
+## [6.1.1](https://github.com/redis/ioredis/compare/v6.1.0...v6.1.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* exclude all subscriber-mode commands from auto pipelines ([#2311](https://github.com/redis/ioredis/issues/2311)) ([466f6be](https://github.com/redis/ioredis/commit/466f6be529e754e0177fc1f47455f41996cc8a06))
+* keep the current db when Redis rejects a SELECT ([#2308](https://github.com/redis/ioredis/issues/2308)) ([0516749](https://github.com/redis/ioredis/commit/05167499ff1f4907fbdca5629428af0bccc15304)), closes [#2307](https://github.com/redis/ioredis/issues/2307)
+* reject length-prefixed strings that are not followed by CRLF ([#2300](https://github.com/redis/ioredis/issues/2300)) ([77f88ee](https://github.com/redis/ioredis/commit/77f88eeb4926cfd0093beb8545be527123859d41)), closes [#1172](https://github.com/redis/ioredis/issues/1172)
+* **types:** accept binary keys in scan streams ([#2296](https://github.com/redis/ioredis/issues/2296)) ([1c1fd3c](https://github.com/redis/ioredis/commit/1c1fd3c7a64ee20289b35966c600da2d1e9f7b6c))
+* **types:** keep redis-errors out of public error declarations ([#2322](https://github.com/redis/ioredis/issues/2322)) ([754d967](https://github.com/redis/ioredis/commit/754d9679b1938332faa5d72fe77b6e6f57dc6c21))
+
 # [6.1.0](https://github.com/redis/ioredis/compare/v6.0.0...v6.1.0) (2026-11-23)
 
 
