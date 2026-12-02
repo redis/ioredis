@@ -1,4 +1,4 @@
-import { AbortError } from "redis-errors";
+import { AbortError } from "./AbortError";
 
 export default class MaxRetriesPerRequestError extends AbortError {
   constructor(maxRetriesPerRequest: number) {
