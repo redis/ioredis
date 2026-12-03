@@ -59,6 +59,7 @@ export type FlushQueueOptions = {
 export interface DataHandledable extends EventEmitter {
   stream: NetStream;
   status: string;
+  readonly mode: "normal" | "subscriber" | "monitor";
   condition: Condition | null;
   commandQueue: Deque<CommandItem>;
 
@@ -209,6 +210,12 @@ export default class DataHandler {
         this.redis.commandQueue.unshift(item);
       }
     } else {
+      if (item.command.name === "monitor" && this.redis.mode === "monitor") {
+        // Redis may send the first MONITOR lines in the same chunk as the
+        // "+OK", and the decoder hands them over synchronously. Switch to
+        // monitoring now so they are not taken as replies to queued commands.
+        this.redis.status = "monitoring";
+      }
       item.command.resolve(reply);
     }
   }
