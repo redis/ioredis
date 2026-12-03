@@ -41,7 +41,10 @@ const smigrated = (
 
 describe("SlotMigrationHandler", () => {
   let table: SlotTable;
-  let pool: EventEmitter & { findOrCreate: sinon.SinonStub };
+  let pool: EventEmitter & {
+    findOrCreate: sinon.SinonStub;
+    retire: sinon.SinonStub;
+  };
   let node1: EventEmitter;
   let node2: EventEmitter;
 
@@ -59,7 +62,10 @@ describe("SlotMigrationHandler", () => {
       table._groupsBySlot[slot] = slot < 100 ? 1 : 2;
     }
 
-    pool = Object.assign(new EventEmitter(), { findOrCreate: sinon.stub() });
+    pool = Object.assign(new EventEmitter(), {
+      findOrCreate: sinon.stub(),
+      retire: sinon.stub(),
+    });
     new SlotMigrationHandler(
       table,
       pool as unknown as ConnectionPool,
@@ -98,5 +104,13 @@ describe("SlotMigrationHandler", () => {
 
     expect(table.slots[0]).to.eql([A]);
     expect(pool.findOrCreate.calledOnce).to.equal(true);
+  });
+
+  it("retires a source only once it holds no slots", () => {
+    node1.emit(SLOTS_MIGRATED, smigrated(1, A, C, 0, 98));
+    expect(pool.retire.called).to.equal(false);
+
+    node1.emit(SLOTS_MIGRATED, smigrated(2, A, C, 99, 99));
+    expect(pool.retire.calledOnceWithExactly(A)).to.equal(true);
   });
 });

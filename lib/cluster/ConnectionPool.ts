@@ -214,6 +214,20 @@ export default class ConnectionPool extends EventEmitter {
   }
 
   /**
+   * Remove a node from the pool and close it once it has replied to the
+   * commands already sent to it. Its "end" event emits "-node".
+   */
+  retire(key: NodeKey): void {
+    const redis = this.nodes.all[key];
+    if (!redis) {
+      return;
+    }
+    debug("Retire %s because the node does not hold any slot", key);
+    this.removeNode(key);
+    redis.quit().catch(noop);
+  }
+
+  /**
    * Remove a node from the pool.
    */
   private removeNode(key: string): void {
