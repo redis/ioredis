@@ -59,6 +59,7 @@ export type FlushQueueOptions = {
 export interface DataHandledable extends EventEmitter {
   stream: NetStream;
   status: string;
+  options?: { monitor?: boolean };
   condition: Condition | null;
   commandQueue: Deque<CommandItem>;
 
@@ -433,7 +434,13 @@ export default class DataHandler {
   }
 
   private handleMonitorReply(reply: ReplyData): boolean {
-    if (this.redis.status !== "monitoring") {
+    // The MONITOR +OK and the first monitor lines can arrive in one chunk.
+    // While the MONITOR command is in flight the connection is still "ready",
+    // but the lines that follow the +OK are already monitor data.
+    if (
+      this.redis.status !== "monitoring" &&
+      !(this.redis.status === "ready" && this.redis.options?.monitor)
+    ) {
       return false;
     }
 

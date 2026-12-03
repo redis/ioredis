@@ -1,4 +1,5 @@
 import Redis from "../../lib/Redis";
+import MockServer from "../helpers/mock_server";
 import { expect, use } from "chai";
 import * as sinon from "sinon";
 import { waitForMonitorReady } from "../helpers/util";
@@ -133,5 +134,33 @@ describe("monitor", () => {
 
     monitor.disconnect();
     redis.disconnect();
+  });
+
+  it("handles monitor lines that arrive in the same chunk as the MONITOR +OK", async () => {
+    const server = new MockServer(17970, (argv) => {
+      const name = String(argv[0]).toLowerCase();
+      if (name === "info") return "# Server\r\nredis_version:7.0.0\r\n";
+      if (name === "monitor") {
+        return MockServer.raw(
+          '+OK\r\n+1700000000.000000 [0 127.0.0.1:1234] "get" "foo"\r\n'
+        );
+      }
+      return "OK";
+    });
+    const redis = new Redis({ port: 17970, monitor: true });
+    const errors: Error[] = [];
+    redis.on("error", (err) => errors.push(err));
+
+    try {
+      const args = await new Promise<unknown[]>((resolve, reject) => {
+        redis.once("monitor", (...eventArgs) => resolve(eventArgs));
+        redis.once("error", (err) => reject(err));
+      });
+      expect(args[1]).to.eql(["get", "foo"]);
+      expect(errors).to.have.length(0);
+    } finally {
+      redis.disconnect();
+      server.disconnect();
+    }
   });
 });
