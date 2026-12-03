@@ -3,6 +3,7 @@ import {
   MaintenanceNotificationType,
   type MaintenanceNotification,
   type MovingNotification,
+  type SlotsMigratedNotification,
 } from "./types";
 import {
   CommandTimeoutDuringMaintenanceError,
@@ -14,6 +15,13 @@ import type {
 } from "../redis/ConnectionSession";
 
 const debug = Debug("maintenance");
+
+/**
+ * Emitted on the client with a `SlotsMigratedNotification` so the cluster
+ * that owns the connection can update its slot map. A symbol keeps it off
+ * the public event surface.
+ */
+export const SLOTS_MIGRATED = Symbol("ioredis:slotsMigrated");
 
 /**
  * Windows normally close when the server sends the matching end notification
@@ -62,6 +70,7 @@ export interface MaintenanceConnection {
   waitForDrain(): Promise<void>;
   /** Validate and transfer ownership before disposing the old connection. */
   commitHandoff(candidate: HandoffCandidate, endpoint: HandoffEndpoint): void;
+  reportSlotsMigrated(notification: SlotsMigratedNotification): void;
 }
 
 /**
@@ -105,6 +114,7 @@ export default class MaintenanceManager {
         break;
       case MaintenanceNotificationType.SMIGRATED:
         this.closeWindow(MaintenanceNotificationType.SMIGRATING);
+        this.connection.reportSlotsMigrated(notification);
         break;
     }
   };
