@@ -59,6 +59,7 @@ import HimportCoordinator, {
   isInternalHimportCommand,
 } from "./himport/HimportCoordinator";
 import MaintenanceManager, {
+  SLOTS_MIGRATED,
   type TimeoutPolicy,
 } from "./maintNotifications/MaintenanceManager";
 import {
@@ -221,6 +222,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         waitForDrain: () => this.waitForCommandQueueToDrain(),
         commitHandoff: (candidate, endpoint) =>
           this.commitHandoff(candidate, endpoint),
+        reportSlotsMigrated: (notification) =>
+          this.emit(SLOTS_MIGRATED, notification),
       });
       this.on("close", () => {
         if (

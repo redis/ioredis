@@ -38,6 +38,7 @@ const createClientMock = () => ({
   createCandidate: sinon.stub().resolves(createCandidateMock()),
   waitForDrain: sinon.stub().resolves(),
   commitHandoff: sinon.stub(),
+  reportSlotsMigrated: sinon.spy(),
 });
 
 describe("MaintenanceManager", () => {
@@ -111,10 +112,14 @@ describe("MaintenanceManager", () => {
     expect(client.extendPendingCommandTimeouts.calledOnce).to.equal(true);
     expect(client.rearmSocketTimeout.calledOnce).to.equal(true);
 
-    manager.handle(notification({ type: "SMIGRATED", moves: [] }));
+    const smigrated = notification({ type: "SMIGRATED", moves: [] });
+    manager.handle(smigrated);
     expect(manager.isMaintenanceActive()).to.equal(false);
     expect(manager.commandTimeoutPolicy()).to.equal(null);
     expect(client.rearmSocketTimeout.calledTwice).to.equal(true);
+    expect(client.reportSlotsMigrated.calledOnceWithExactly(smigrated)).to.equal(
+      true
+    );
   });
 
   it("expires an unclosed FAILING_OVER window at its cap", () => {
