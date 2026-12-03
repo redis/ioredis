@@ -4,6 +4,8 @@ export const MaintenanceNotificationType = {
   MIGRATED: "MIGRATED",
   FAILING_OVER: "FAILING_OVER",
   FAILED_OVER: "FAILED_OVER",
+  SMIGRATING: "SMIGRATING",
+  SMIGRATED: "SMIGRATED",
 } as const;
 
 export type MaintenanceNotificationType =
@@ -47,9 +49,35 @@ export interface FailedOverNotification extends MaintenanceNotificationBase {
   shardIds?: string[];
 }
 
+/** Inclusive. The parser guarantees 0 <= start <= end <= 16383. */
+export interface SlotRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface SlotsMigratingNotification
+  extends MaintenanceNotificationBase {
+  type: typeof MaintenanceNotificationType.SMIGRATING;
+  slots: readonly SlotRange[];
+}
+
+/** Endpoints are the server-advertised addresses, before natMap. */
+export interface SlotMove {
+  readonly source: MaintenanceEndpoint;
+  readonly destination: MaintenanceEndpoint;
+  readonly slots: readonly SlotRange[];
+}
+
+export interface SlotsMigratedNotification extends MaintenanceNotificationBase {
+  type: typeof MaintenanceNotificationType.SMIGRATED;
+  moves: readonly SlotMove[];
+}
+
 export type MaintenanceNotification =
   | MovingNotification
   | MigratingNotification
   | MigratedNotification
   | FailingOverNotification
-  | FailedOverNotification;
+  | FailedOverNotification
+  | SlotsMigratingNotification
+  | SlotsMigratedNotification;

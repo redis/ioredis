@@ -101,6 +101,22 @@ describe("MaintenanceManager", () => {
     expect(manager.isMaintenanceActive()).to.equal(false);
   });
 
+  it("relaxes timeouts on SMIGRATING and restores them on SMIGRATED", () => {
+    client.options.commandTimeout = 100;
+    client.options.maintRelaxedCommandTimeout = 5000;
+
+    manager.handle(notification({ type: "SMIGRATING", slots: [] }));
+    expect(manager.isMaintenanceActive()).to.equal(true);
+    expect(manager.commandTimeoutPolicy()?.timeout).to.equal(5000);
+    expect(client.extendPendingCommandTimeouts.calledOnce).to.equal(true);
+    expect(client.rearmSocketTimeout.calledOnce).to.equal(true);
+
+    manager.handle(notification({ type: "SMIGRATED", moves: [] }));
+    expect(manager.isMaintenanceActive()).to.equal(false);
+    expect(manager.commandTimeoutPolicy()).to.equal(null);
+    expect(client.rearmSocketTimeout.calledTwice).to.equal(true);
+  });
+
   it("expires an unclosed FAILING_OVER window at its cap", () => {
     manager.handle(notification({ type: "FAILING_OVER", timeSeconds: 10 }));
 

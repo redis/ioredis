@@ -181,6 +181,10 @@ export interface CommonRedisOptions extends CommanderOptions {
    * - `"enabled"`: Register and fail the connection if registration fails.
    * - `"disabled"`: Do not register.
    *
+   * In a `Cluster`, set it in `redisOptions`; it applies to every node
+   * connection. A cluster slot migration announced by Redis Enterprise then
+   * relaxes timeouts until it completes. Use `"disabled"` to opt out.
+   *
    * @default "auto"
    */
   maintNotifications?: MaintNotifications | undefined;
