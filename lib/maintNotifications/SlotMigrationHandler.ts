@@ -48,8 +48,10 @@ export default class SlotMigrationHandler {
       return;
     }
 
+    const sources = new Set<NodeKey>();
     for (const move of notification.moves) {
       const source = getNodeKey(this.natMapper({ ...move.source }));
+      sources.add(source);
       const destinationOptions = this.natMapper({ ...move.destination });
       const destination = getNodeKey(destinationOptions);
 
@@ -78,6 +80,15 @@ export default class SlotMigrationHandler {
         destination
       );
     }
+
+    // A source left without slots is leaving the cluster (e.g. node
+    // replacement). It keeps forwarding for a while, so let it answer what
+    // it owes before closing it.
+    sources.forEach((source) => {
+      if (!this.table.slots.some((owners) => owners?.includes(source))) {
+        this.pool.retire(source);
+      }
+    });
   };
 
   private markHandled(sequenceNumber: number): boolean {
