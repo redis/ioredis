@@ -35,7 +35,8 @@ export const MOVING_WINDOW_MARGIN_MS = 2000;
 type MaintenanceWindowType =
   | typeof MaintenanceNotificationType.MIGRATING
   | typeof MaintenanceNotificationType.FAILING_OVER
-  | typeof MaintenanceNotificationType.MOVING;
+  | typeof MaintenanceNotificationType.MOVING
+  | typeof MaintenanceNotificationType.SMIGRATING;
 
 export interface TimeoutPolicy {
   timeout: number;
@@ -96,6 +97,14 @@ export default class MaintenanceManager {
         break;
       case MaintenanceNotificationType.MOVING:
         this.handleMoving(notification);
+        break;
+      // Cluster slot migrations carry no duration, so they share the shard
+      // migration cap.
+      case MaintenanceNotificationType.SMIGRATING:
+        this.openWindow(notification.type, MIGRATING_WINDOW_CAP_MS);
+        break;
+      case MaintenanceNotificationType.SMIGRATED:
+        this.closeWindow(MaintenanceNotificationType.SMIGRATING);
         break;
     }
   };

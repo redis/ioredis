@@ -4,6 +4,8 @@ import {
   MaintenanceNotificationType,
   type MaintenanceEndpoint,
   type MaintenanceNotification,
+  type SlotMove,
+  type SlotRange,
 } from "./types";
 
 const debug = Debug("maintenance");
@@ -78,7 +80,67 @@ function parseKnownNotification(
         ? { type, sequenceNumber, shardIds }
         : { type, sequenceNumber };
     }
+    case MaintenanceNotificationType.SMIGRATING: {
+      if (push.length !== 3) {
+        return null;
+      }
+      const slots = parseSlotRanges(push[2]);
+      return slots ? { type, sequenceNumber, slots } : null;
+    }
+    case MaintenanceNotificationType.SMIGRATED: {
+      if (push.length !== 3 || !Array.isArray(push[2])) {
+        return null;
+      }
+      const moves: SlotMove[] = [];
+      for (const value of push[2]) {
+        const move = parseSlotMove(value);
+        if (!move) {
+          return null;
+        }
+        moves.push(move);
+      }
+      return { type, sequenceNumber, moves };
+    }
   }
+}
+
+const MAX_SLOT = 16383;
+
+/** Parses "123,456,789-1000": comma-separated slots and inclusive ranges. */
+function parseSlotRanges(value: unknown): SlotRange[] | null {
+  const raw = parseString(value);
+  if (!raw) {
+    return null;
+  }
+
+  const ranges: SlotRange[] = [];
+  for (const part of raw.split(",")) {
+    const match = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!match) {
+      return null;
+    }
+    const start = Number(match[1]);
+    const end = match[2] === undefined ? start : Number(match[2]);
+    if (end > MAX_SLOT || start > end) {
+      return null;
+    }
+    ranges.push({ start, end });
+  }
+  return ranges;
+}
+
+/** Parses one [source, destination, slots] triplet of an SMIGRATED push. */
+function parseSlotMove(value: unknown): SlotMove | null {
+  if (!Array.isArray(value) || value.length !== 3) {
+    return null;
+  }
+  const source = parseMaintenanceEndpoint(value[0]);
+  const destination = parseMaintenanceEndpoint(value[1]);
+  const slots = parseSlotRanges(value[2]);
+  if (!source || !destination || !slots) {
+    return null;
+  }
+  return { source, destination, slots };
 }
 
 // The server appends shard ids as a stringified JSON array (e.g. '["1","2"]').

@@ -24,6 +24,22 @@ describe("ConnectionPool", () => {
     });
   });
 
+  describe("maintNotifications", () => {
+    it("registers nodes for maintenance notifications unless disabled", () => {
+      const byDefault = new ConnectionPool({});
+      expect(
+        byDefault.findOrCreate({ host: "127.0.0.1", port: 30001 }).options
+          .maintNotifications
+      ).to.eql("auto");
+
+      const optedOut = new ConnectionPool({ maintNotifications: "disabled" });
+      expect(
+        optedOut.findOrCreate({ host: "127.0.0.1", port: 30001 }).options
+          .maintNotifications
+      ).to.eql("disabled");
+    });
+  });
+
   describe("nodeError event", () => {
     it("emits nodeError on the pool when a node emits an error", (done) => {
       const pool = new ConnectionPool({});
