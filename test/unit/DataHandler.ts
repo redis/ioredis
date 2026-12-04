@@ -440,6 +440,30 @@ describe("DataHandler", () => {
     expect(commandError.message).to.include("Maximum call stack size exceeded");
     expect(options).to.deep.equal({ offlineQueue: false });
   });
+
+  it("treats MONITOR lines in the same chunk as the MONITOR reply as monitor data | https://github.com/redis/ioredis/issues/2329", async () => {
+    const setup = setupDataHandler();
+    setup.redis.mode = "monitor";
+    const errors: Error[] = [];
+    setup.redis.on("error", (err: Error) => errors.push(err));
+    const monitorEvents: unknown[][] = [];
+    setup.redis.on("monitor", (...args: unknown[]) => monitorEvents.push(args));
+    const command = new Command("monitor", [], { replyEncoding: "utf8" });
+    setup.redis.commandQueue.push({ command, select: 0 });
+
+    setup.write(
+      "+OK\r\n" +
+        '+1796305995.624798 [0 172.17.0.1:36122] "get" "missing-key"\r\n' +
+        '+1796305995.624812 [0 172.17.0.1:36122] "set" "a" "b"\r\n'
+    );
+
+    expect(await command.promise).to.equal("OK");
+    expect(errors).to.deep.equal([]);
+    expect(monitorEvents).to.deep.equal([
+      ["1796305995.624798", ["get", "missing-key"], "172.17.0.1:36122", "0"],
+      ["1796305995.624812", ["set", "a", "b"], "172.17.0.1:36122", "0"],
+    ]);
+  });
 });
 
 type DataHandlerOptions = ConstructorParameters<typeof DataHandler>[1];
