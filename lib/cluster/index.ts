@@ -36,6 +36,7 @@ import {
 import ClusterSubscriber from "./ClusterSubscriber";
 import ConnectionPool from "./ConnectionPool";
 import DelayQueue from "./DelayQueue";
+import SlotMigrationHandler from "../maintNotifications/SlotMigrationHandler";
 import {
   getConnectionName,
   getNodeKey,
@@ -281,6 +282,12 @@ class Cluster<
     this.connectionPool.on("nodeError", (error, key) => {
       this.emit("node error", error, key);
     });
+
+    if (redisOptions.maintNotifications !== "disabled") {
+      new SlotMigrationHandler(this, this.connectionPool, (endpoint) =>
+        this.natMapper(endpoint)
+      ).listen();
+    }
 
     this.subscriber = new ClusterSubscriber(
       this.connectionPool,

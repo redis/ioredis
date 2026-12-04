@@ -92,9 +92,6 @@ export default class ConnectionPool extends EventEmitter {
               // before sending commands to the node.
               enableOfflineQueue: true,
               readOnly: readOnly,
-              // Maintenance notifications are currently only supported on
-              // standalone clients.
-              maintNotifications: "disabled" as const,
             },
             node,
             this.redisOptions,
@@ -218,6 +215,20 @@ export default class ConnectionPool extends EventEmitter {
       const node = newNodes[key];
       this.findOrCreate(node, node.readOnly);
     });
+  }
+
+  /**
+   * Remove a node from the pool and close it once it has replied to the
+   * commands already sent to it. Its "end" event emits "-node".
+   */
+  retire(key: NodeKey): void {
+    const redis = this.nodes.all[key];
+    if (!redis) {
+      return;
+    }
+    debug("Retire %s because the node does not hold any slot", key);
+    this.removeNode(key);
+    redis.quit().catch(noop);
   }
 
   /**

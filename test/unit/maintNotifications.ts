@@ -187,6 +187,57 @@ describe("maintenance", () => {
       );
     });
 
+    it("parses SMIGRATING and SMIGRATED", () => {
+      expect(
+        parseMaintenanceNotification([
+          Buffer.from("SMIGRATING"),
+          93923,
+          Buffer.from("123,456,789-1000"),
+        ])
+      ).to.eql({
+        type: "SMIGRATING",
+        sequenceNumber: 93923,
+        slots: [
+          { start: 123, end: 123 },
+          { start: 456, end: 456 },
+          { start: 789, end: 1000 },
+        ],
+      });
+
+      expect(
+        parseMaintenanceNotification([
+          Buffer.from("SMIGRATED"),
+          93923,
+          [
+            [
+              Buffer.from("abc.com:6789"),
+              Buffer.from("abc.com:6790"),
+              Buffer.from("123,789-1000"),
+            ],
+            ["abc.com:4545", "abc.com:4555", "1000-2000"],
+          ],
+        ])
+      ).to.eql({
+        type: "SMIGRATED",
+        sequenceNumber: 93923,
+        moves: [
+          {
+            source: { host: "abc.com", port: 6789 },
+            destination: { host: "abc.com", port: 6790 },
+            slots: [
+              { start: 123, end: 123 },
+              { start: 789, end: 1000 },
+            ],
+          },
+          {
+            source: { host: "abc.com", port: 4545 },
+            destination: { host: "abc.com", port: 4555 },
+            slots: [{ start: 1000, end: 2000 }],
+          },
+        ],
+      });
+    });
+
     it("ignores unknown and malformed notifications", () => {
       for (const push of [
         ["FUTURE_EVENT", 1],
