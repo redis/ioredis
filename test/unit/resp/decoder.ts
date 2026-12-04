@@ -79,10 +79,52 @@ function assertSpyCalls(spy: SinonSpy, replies?: Array<unknown>) {
   }
 }
 
+// A reply whose CRLF terminator is missing or wrong must throw instead of
+// silently swallowing the next reply's first byte, whether the bytes arrive
+// in one chunk or split at any boundary. The truncated shape (terminator
+// cut right after \r, next reply following) is the #2300 scenario for the
+// other reply types.
+function assertRejectsBadTerminator(
+  toWrite: Buffer,
+  pattern: RegExp = /Expected CRLF/
+) {
+  it("throws on a single chunk", () => {
+    const setup = setupTest({ toWrite });
+    assert.throws(() => setup.decoder.write(toWrite), pattern);
+    assert.equal(setup.onReplySpy.callCount, 0);
+    assert.equal(setup.onErrorReplySpy.callCount, 0);
+  });
+
+  it("throws when split at every byte boundary", () => {
+    for (let split = 1; split < toWrite.length; split++) {
+      const setup = setupTest({ toWrite });
+      assert.throws(() => {
+        setup.decoder.write(toWrite.subarray(0, split));
+        setup.decoder.write(toWrite.subarray(split));
+      }, pattern);
+      assert.equal(setup.onReplySpy.callCount, 0);
+      assert.equal(setup.onErrorReplySpy.callCount, 0);
+    }
+  });
+}
+
 describe("RESP Decoder", () => {
   test("Null", {
     toWrite: Buffer.from("_\r\n"),
     replies: [null],
+  });
+
+  describe("Null without a CRLF terminator", () => {
+    // A truncated null ("_\r") followed by the next reply must not be
+    // decoded as null while swallowing the next reply's type byte.
+    assertRejectsBadTerminator(Buffer.from("_\r+OK\r\n"));
+
+    it("throws when only \\n is wrong", () => {
+      const toWrite = Buffer.from("_\rX+OK\r\n");
+      const setup = setupTest({ toWrite });
+      assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+      assert.equal(setup.onReplySpy.callCount, 0);
+    });
   });
 
   describe("Boolean", () => {
@@ -94,6 +136,17 @@ describe("RESP Decoder", () => {
     test("false", {
       toWrite: Buffer.from("#f\r\n"),
       replies: [false],
+    });
+
+    describe("without a CRLF terminator", () => {
+      assertRejectsBadTerminator(Buffer.from("#t\r+OK\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("#t\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
     });
   });
 
@@ -142,6 +195,17 @@ describe("RESP Decoder", () => {
       toWrite: Buffer.from(":9007199254740945\r\n"),
       replies: [9007199254740945],
     });
+
+    describe("without a CRLF terminator", () => {
+      assertRejectsBadTerminator(Buffer.from(":1\r+OK\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from(":1\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
+    });
   });
 
   describe("BigNumber", () => {
@@ -171,6 +235,17 @@ describe("RESP Decoder", () => {
       },
       toWrite: Buffer.from("(1\r\n"),
       replies: ["1"],
+    });
+
+    describe("without a CRLF terminator", () => {
+      assertRejectsBadTerminator(Buffer.from("(1\r+OK\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("(1\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
     });
   });
 
@@ -257,6 +332,17 @@ describe("RESP Decoder", () => {
       toWrite: Buffer.from(",1\r\n"),
       replies: ["1"],
     });
+
+    describe("without a CRLF terminator", () => {
+      assertRejectsBadTerminator(Buffer.from(",1.5\r+OK\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from(",1.5\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
+    });
   });
 
   describe("SimpleString", () => {
@@ -276,6 +362,17 @@ describe("RESP Decoder", () => {
     test("'é'", {
       toWrite: Buffer.from("+é\r\n"),
       replies: ["é"],
+    });
+
+    describe("without a CRLF terminator", () => {
+      assertRejectsBadTerminator(Buffer.from("+OK\r+OK\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("+OK\rX:1\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
     });
   });
 
@@ -339,6 +436,26 @@ describe("RESP Decoder", () => {
         assert.equal(setup.onReplySpy.callCount, 0);
       });
     });
+
+    describe("null without a CRLF terminator", () => {
+      // A truncated null bulk string ("$-1\r") followed by the next reply
+      // must not be decoded as null while swallowing the next reply's
+      // type byte.
+      assertRejectsBadTerminator(
+        Buffer.from("$-1\r+OK\r\n"),
+        /Expected "-1\\r\\n"/
+      );
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("$-1\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(
+          () => setup.decoder.write(toWrite),
+          /Expected "-1\\r\\n"/
+        );
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
+    });
   });
 
   describe("VerbatimString", () => {
@@ -377,6 +494,18 @@ describe("RESP Decoder", () => {
   test("SimpleError", {
     toWrite: Buffer.from("-ERROR\r\n"),
     errorReplies: [new SimpleError("ERROR")],
+  });
+
+  describe("SimpleError without a CRLF terminator", () => {
+    assertRejectsBadTerminator(Buffer.from("-ERR\r+OK\r\n"));
+
+    it("throws when only \\n is wrong", () => {
+      const toWrite = Buffer.from("-ERR\rX+OK\r\n");
+      const setup = setupTest({ toWrite });
+      assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+      assert.equal(setup.onReplySpy.callCount, 0);
+      assert.equal(setup.onErrorReplySpy.callCount, 0);
+    });
   });
 
   test("BlobError", {
@@ -438,6 +567,36 @@ describe("RESP Decoder", () => {
     test("null (RESP2 backwards compatibility)", {
       toWrite: Buffer.from("*-1\r\n"),
       replies: [null],
+    });
+
+    describe("without a CRLF terminator", () => {
+      // A truncated array length ("*2\r") followed by the next reply must
+      // not be accepted while swallowing the next reply's type byte.
+      assertRejectsBadTerminator(Buffer.from("*2\r$1\r\na\r\n"));
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("*2\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(() => setup.decoder.write(toWrite), /Expected CRLF/);
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
+    });
+
+    describe("null without a CRLF terminator", () => {
+      assertRejectsBadTerminator(
+        Buffer.from("*-1\r+OK\r\n"),
+        /Expected "-1\\r\\n"/
+      );
+
+      it("throws when only \\n is wrong", () => {
+        const toWrite = Buffer.from("*-1\rX+OK\r\n");
+        const setup = setupTest({ toWrite });
+        assert.throws(
+          () => setup.decoder.write(toWrite),
+          /Expected "-1\\r\\n"/
+        );
+        assert.equal(setup.onReplySpy.callCount, 0);
+      });
     });
 
     test("of blob strings (LRANGE)", {
@@ -571,7 +730,9 @@ describe("RESP Decoder", () => {
     });
 
     test("of blob strings (HGETALL)", {
-      toWrite: Buffer.from("%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"),
+      toWrite: Buffer.from(
+        "%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"
+      ),
       replies: [{ a: "foo", b: "barbaz" }],
     });
 
@@ -579,7 +740,9 @@ describe("RESP Decoder", () => {
       typeMapping: {
         [RESP_TYPES.MAP]: Array,
       },
-      toWrite: Buffer.from("%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"),
+      toWrite: Buffer.from(
+        "%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"
+      ),
       replies: [["a", "foo", "b", "barbaz"]],
     });
   });

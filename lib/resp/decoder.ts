@@ -36,6 +36,7 @@ const ASCII = {
   "+": 43,
   "-": 45,
   "0": 48,
+  "1": 49,
 } as const;
 
 export const PUSH_TYPE_MAPPING = {
@@ -114,8 +115,7 @@ export class Decoder {
   #decodeTypeValue(type, chunk) {
     switch (type) {
       case RESP_TYPES.NULL:
-        this.onReply(this.#decodeNull());
-        return false;
+        return this.#handleDecodedValue(this.onReply, this.#decodeNull(chunk));
 
       case RESP_TYPES.BOOLEAN:
         return this.#handleDecodedValue(
@@ -236,18 +236,18 @@ export class Decoder {
     return this.#handleDecodedValue(cb, next(chunk));
   }
 
-  #decodeNull() {
-    this.#cursor += 2; // skip \r\n
-    return null;
+  #decodeNull(chunk) {
+    return this.#decodeCRLF(null, 0, "null", chunk);
   }
 
   #decodeBoolean(type, chunk) {
     const boolean = chunk[this.#cursor] === ASCII.t;
-    this.#cursor += 3; // skip {t | f}\r\n
+    this.#cursor += 1; // consume {t | f}
     // RESP2 had no boolean type: commands now answering `#t`/`#f` returned
     // integer `1`/`0`. The legacy mapping requests Number here to stay
     // wire-compatible; resp3 mapping leaves the value as a JS boolean.
-    return type === Number ? (boolean ? 1 : 0) : boolean;
+    const value = type === Number ? (boolean ? 1 : 0) : boolean;
+    return this.#decodeCRLF(value, 0, "boolean", chunk);
   }
 
   #decodeNumber(type, chunk) {
@@ -292,8 +292,10 @@ export class Decoder {
     do {
       const byte = chunk[cursor];
       if (byte === ASCII["\r"]) {
-        this.#cursor = cursor + 2; // skip \r\n
-        return number;
+        // The byte after \r must be \n; do not assume it, or a truncated
+        // reply would swallow the next reply's first byte.
+        this.#cursor = cursor + 1;
+        return this.#decodeCRLF(number, 1, "number", chunk);
       }
       // Subtract '0' before adding the digit: `number * 10 + byte` inflates
       // the running total by 48, which crosses 2^53 one digit early and rounds.
@@ -346,8 +348,10 @@ export class Decoder {
     do {
       const byte = chunk[cursor];
       if (byte === ASCII["\r"]) {
-        this.#cursor = cursor + 2; // skip \r\n
-        return bigNumber;
+        // The byte after \r must be \n; do not assume it, or a truncated
+        // reply would swallow the next reply's first byte.
+        this.#cursor = cursor + 1;
+        return this.#decodeCRLF(bigNumber, 1, "big number", chunk);
       }
       bigNumber = bigNumber * 10n + BigInt(byte - ASCII["0"]);
     } while (++cursor < chunk.length);
@@ -415,7 +419,10 @@ export class Decoder {
     }
 
     const slice = chunk.subarray(start, crlfIndex);
-    return type === Buffer ? slice : slice.toString();
+    const value = type === Buffer ? slice : slice.toString();
+    // #findCRLF stops at \r; the byte after it must be \n.
+    this.#cursor = crlfIndex + 1;
+    return this.#decodeCRLF(value, 1, "simple string", chunk);
   }
 
   #continueDecodeSimpleString(chunks, type, chunk) {
@@ -428,15 +435,17 @@ export class Decoder {
 
     chunks.push(chunk.subarray(start, crlfIndex));
     const buffer = Buffer.concat(chunks);
-    return type === Buffer ? buffer : buffer.toString();
+    const value = type === Buffer ? buffer : buffer.toString();
+    // #findCRLF stops at \r; the byte after it must be \n.
+    this.#cursor = crlfIndex + 1;
+    return this.#decodeCRLF(value, 1, "simple string", chunk);
   }
 
   #decodeBlobString(type, chunk) {
     // RESP 2 bulk string null
     // https://github.com/redis/redis-specifications/blob/master/protocol/RESP2.md#resp-bulk-strings
     if (chunk[this.#cursor] === ASCII["-"]) {
-      this.#cursor += 4; // skip -1\r\n
-      return null;
+      return this.#expectNullTerminator(chunk);
     }
 
     const length = this.#decodeUnsingedNumber(0, chunk);
@@ -535,21 +544,51 @@ export class Decoder {
 
     // The terminator is invalid or crosses a chunk boundary.
     this.#cursor = end;
-    return this.#decodeCRLF(value, 0, chunk);
+    return this.#decodeCRLF(value, 0, "length-prefixed string", chunk);
   }
 
-  #decodeCRLF(value, matched, chunk) {
+  #decodeCRLF(value, matched, label, chunk) {
     for (; matched < 2; matched++) {
       if (this.#cursor >= chunk.length) {
-        return this.#decodeCRLF.bind(this, value, matched);
+        return this.#decodeCRLF.bind(this, value, matched, label);
       }
 
       const byte = chunk[this.#cursor];
       if (byte !== (matched === 0 ? ASCII["\r"] : ASCII["\n"])) {
         throw new Error(
-          `Expected CRLF after length-prefixed string, got byte ${byte} "${String.fromCharCode(
+          `Expected CRLF after ${label}, got byte ${byte} "${String.fromCharCode(
             byte
           )}"`
+        );
+      }
+      this.#cursor++;
+    }
+
+    return value;
+  }
+
+  // A null bulk string / null array is exactly `-1\r\n`. Validate all four
+  // bytes (resumable across chunks) instead of skipping them blindly, so a
+  // truncated or malformed null cannot swallow the next reply's first byte.
+  #expectNullTerminator(chunk) {
+    return this.#expectBytes(
+      null,
+      [ASCII["-"], ASCII["1"], ASCII["\r"], ASCII["\n"]],
+      0,
+      chunk
+    );
+  }
+
+  #expectBytes(value, bytes, matched, chunk) {
+    for (; matched < bytes.length; matched++) {
+      if (this.#cursor >= chunk.length) {
+        return this.#expectBytes.bind(this, value, bytes, matched);
+      }
+
+      const byte = chunk[this.#cursor];
+      if (byte !== bytes[matched]) {
+        throw new Error(
+          `Expected "-1\\r\\n", got byte ${byte} "${String.fromCharCode(byte)}"`
         );
       }
       this.#cursor++;
@@ -664,7 +703,7 @@ export class Decoder {
   #decodeNestedTypeValue(type, typeMapping, chunk) {
     switch (type) {
       case RESP_TYPES.NULL:
-        return this.#decodeNull();
+        return this.#decodeNull(chunk);
 
       case RESP_TYPES.BOOLEAN:
         return this.#decodeBoolean(typeMapping[RESP_TYPES.BOOLEAN], chunk);
@@ -743,8 +782,7 @@ export class Decoder {
     // RESP 2 null
     // https://github.com/redis/redis-specifications/blob/master/protocol/RESP2.md#resp-arrays
     if (chunk[this.#cursor] === ASCII["-"]) {
-      this.#cursor += 4; // skip -1\r\n
-      return null;
+      return this.#expectNullTerminator(chunk);
     }
 
     return this.#decodeArrayWithLength(
