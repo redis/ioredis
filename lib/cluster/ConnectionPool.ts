@@ -23,6 +23,7 @@ export default class ConnectionPool extends EventEmitter {
   };
 
   private specifiedOptions: { [key: string]: any } = {};
+  private drained = true;
 
   constructor(
     private redisOptions: NonNullable<ClusterOptions["redisOptions"]>,
@@ -60,6 +61,7 @@ export default class ConnectionPool extends EventEmitter {
     if (!node.options.readOnly) {
       this.nodes.all[key] = redis;
       this.nodes.master[key] = redis;
+      this.drained = false;
       return true;
     }
 
@@ -139,6 +141,7 @@ export default class ConnectionPool extends EventEmitter {
       redis = this.createRedisFromOptions(node, readOnly);
       this.nodes.all[key] = redis;
       this.nodes[readOnly ? "slave" : "master"][key] = redis;
+      this.drained = false;
 
       redis.once("end", () => {
         if (this.nodes.all[key] && this.nodes.all[key] !== redis) {
@@ -147,7 +150,8 @@ export default class ConnectionPool extends EventEmitter {
         }
         this.removeNode(key);
         this.emit("-node", redis, key);
-        if (!Object.keys(this.nodes.all).length) {
+        if (!this.drained && !Object.keys(this.nodes.all).length) {
+          this.drained = true;
           this.emit("drain");
         }
       });

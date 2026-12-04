@@ -133,5 +133,72 @@ describe("ConnectionPool", () => {
       pool.reset([]);
       expect(pool.getNodes().length).to.eql(0);
     });
+
+    it("emits drain only once when multiple removed nodes end", () => {
+      const pool = new ConnectionPool({});
+      const node1 = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      const node2 = pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(node1, "disconnect");
+      sinon.stub(node2, "disconnect");
+
+      const removed = [];
+      let drains = 0;
+      pool.on("-node", (node, key) => removed.push([node, key]));
+      pool.on("drain", () => {
+        drains++;
+      });
+
+      pool.reset([]);
+      node1.emit("end");
+      node2.emit("end");
+
+      expect(removed).to.eql([
+        [node1, "127.0.0.1:30001"],
+        [node2, "127.0.0.1:30002"],
+      ]);
+      expect(drains).to.eql(1);
+    });
+
+    it("emits drain again after the pool is refilled and emptied", () => {
+      const pool = new ConnectionPool({});
+      const node1 = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      const node2 = pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(node1, "disconnect");
+      sinon.stub(node2, "disconnect");
+
+      let drains = 0;
+      pool.on("drain", () => {
+        drains++;
+      });
+
+      pool.reset([]);
+      node1.emit("end");
+      node2.emit("end");
+      expect(drains).to.eql(1);
+
+      const replacement = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      replacement.emit("end");
+      expect(drains).to.eql(2);
+    });
+
+    it("emits drain once when a -node listener empties the pool during node end", () => {
+      const pool = new ConnectionPool({});
+      const endedNode = pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      const otherNode = pool.findOrCreate({ host: "127.0.0.1", port: 30002 });
+      sinon.stub(otherNode, "disconnect");
+
+      let drains = 0;
+      pool.on("drain", () => {
+        drains++;
+      });
+      pool.once("-node", () => {
+        pool.reset([]);
+      });
+
+      endedNode.emit("end");
+      otherNode.emit("end");
+
+      expect(drains).to.eql(1);
+    });
   });
 });
