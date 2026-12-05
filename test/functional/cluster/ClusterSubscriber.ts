@@ -70,6 +70,61 @@ describe("ClusterSubscriber", () => {
     }
   });
 
+  it("uses the node's commandTimeout when SUBSCRIBE gets no reply", async () => {
+    const server = new MockServer(30001, (argv, _c, flags) => {
+      if (argv[0] === "subscribe") {
+        flags.hang = true;
+      }
+    });
+    const pool = new ConnectionPool({ commandTimeout: 50 });
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      subscriber.start();
+
+      const client = subscriber.getInstance();
+      expect(client.options.commandTimeout).to.equal(50);
+
+      const error = await client.subscribe("foo").then(
+        () => undefined,
+        (err) => err
+      );
+      expect(error).to.be.instanceOf(Error);
+      expect(error.message).to.equal("Command timed out");
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+      await new Promise<void>((resolve) => server.disconnect(resolve));
+    }
+  });
+
+  it("inherits socket options from the selected node", () => {
+    const pool = new ConnectionPool({
+      commandTimeout: 100,
+      socketTimeout: 200,
+      keepAlive: 300,
+      noDelay: false,
+      family: 6,
+    });
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30000 });
+      subscriber.start();
+
+      const { options } = subscriber.getInstance();
+      expect(options.commandTimeout).to.equal(100);
+      expect(options.socketTimeout).to.equal(200);
+      expect(options.keepAlive).to.equal(300);
+      expect(options.noDelay).to.equal(false);
+      expect(options.family).to.equal(6);
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+    }
+  });
+
   it("selects from all node roles by default", () => {
     const pool = new ConnectionPool({});
     const getNodes = sinon.spy(pool, "getNodes");
