@@ -461,6 +461,15 @@ export class Decoder {
   }
 
   #decodeStringWithLength(length, skip, type, chunk) {
+    // Lengths are parsed without checking for digits, so a malformed header
+    // such as `$*` (42 - 48 = -6) or a verbatim string shorter than its
+    // `xxx:` prefix yields a negative length. That would move the cursor back
+    // into bytes that were already decoded and can make the decoder re-read
+    // them forever, so reject it here (once per string, off the per-byte path).
+    if (length < 0) {
+      throw new Error(`Invalid length ${length} for a length-prefixed string`);
+    }
+
     const end = this.#cursor + length;
     if (end >= chunk.length) {
       const slice = chunk.subarray(this.#cursor);
