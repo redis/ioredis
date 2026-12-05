@@ -629,4 +629,53 @@ describe("RESP Decoder", () => {
       pushReplies: [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]],
     });
   });
+
+  describe("negative string length", () => {
+    // `$*` was read as length -6 (42 - 48), which moved the cursor back to
+    // the CRLF of the previous reply, so the decoder re-read `$*\r\n` forever
+    // and emitted empty replies until the process ran out of memory.
+    function setupGuarded() {
+      const replies: unknown[] = [];
+      // Fail instead of hanging the test run if the decoder starts looping.
+      const record = (reply: unknown) => {
+        replies.push(reply);
+        if (replies.length > 10) throw new Error("decoder is looping");
+      };
+      const decoder = new Decoder({
+        getTypeMapping: () => ({}),
+        onReply: record,
+        onErrorReply: record,
+        onPush: record,
+      });
+      return { decoder, replies };
+    }
+
+    const cases: Array<[string, string]> = [
+      ["blob string", "+OK\r\n$*\r\n+X\r\n"],
+      ["blob error", "+OK\r\n!*\r\n+X\r\n"],
+      ["blob string in an array", "+OK\r\n*1\r\n$*\r\n+X\r\n"],
+      ["verbatim string shorter than its format", "+OK\r\n=2\r\nab\r\n+X\r\n"],
+    ];
+
+    for (const [name, input] of cases) {
+      const toWrite = Buffer.from(input);
+
+      it(`throws on a ${name} in a single chunk`, () => {
+        const setup = setupGuarded();
+        assert.throws(() => setup.decoder.write(toWrite), /Invalid length/);
+        assert.deepEqual(setup.replies, ["OK"]);
+      });
+
+      it(`throws on a ${name} split at every byte boundary`, () => {
+        for (let split = 1; split < toWrite.length; split++) {
+          const setup = setupGuarded();
+          assert.throws(() => {
+            setup.decoder.write(toWrite.subarray(0, split));
+            setup.decoder.write(toWrite.subarray(split));
+          }, /Invalid length/);
+          assert.deepEqual(setup.replies, ["OK"]);
+        }
+      });
+    }
+  });
 });
