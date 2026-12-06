@@ -215,6 +215,26 @@ describe("autoPipelining for cluster", () => {
     cluster.disconnect();
   });
 
+  it("should bucket custom commands with a dynamic number of keys by their first key", async () => {
+    const cluster = new Cluster(hosts, { enableAutoPipelining: true });
+    await new Promise((resolve) => cluster.once("connect", resolve));
+
+    cluster.defineCommand("echoDynamicKeyNumber", {
+      lua: "return {KEYS[1],KEYS[2],ARGV[1],ARGV[2]}",
+    });
+
+    // The number of keys ("2") hashes to the node serving foo3, while the
+    // keys themselves (foo1) are served by another node.
+    expect(
+      await Promise.all([
+        cluster.get("foo3"),
+        cluster.echoDynamicKeyNumber(2, "foo1", "foo1", "bar1", "bar2"),
+      ])
+    ).to.eql(["bar3", ["foo1", "foo1", "bar1", "bar2"]]);
+
+    cluster.disconnect();
+  });
+
   it("should align late custom command results in an existing auto pipeline", async () => {
     const cluster = new Cluster(hosts, { enableAutoPipelining: true });
     await new Promise((resolve) => cluster.once("connect", resolve));
