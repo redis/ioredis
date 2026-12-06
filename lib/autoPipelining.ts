@@ -120,12 +120,15 @@ export function getFirstValueInFlattenedArray(
 
 function getFirstKeyForCommand(
   client,
+  functionName: string,
   commandName: string,
   args: ArgumentType[]
 ): string | Buffer | number | null | undefined {
   // A custom command defined without numberOfKeys takes the number of keys
-  // as its first argument, so its first key comes right after it.
+  // as its first argument, so its first key comes right after it. `call()`
+  // sends a regular command even if a custom command has the same name.
   if (
+    (functionName === commandName || functionName === commandName + "Buffer") &&
     Object.prototype.hasOwnProperty.call(client.scriptsSet, commandName) &&
     typeof client.scriptsSet[commandName].numberOfKeys !== "number"
   ) {
@@ -193,7 +196,7 @@ export function executeWithAutoPipelining(
   let slotKey = "main";
   if (client.isCluster) {
     const prefix = client.options.keyPrefix || "";
-    const key = getFirstKeyForCommand(client, commandName, args);
+    const key = getFirstKeyForCommand(client, functionName, commandName, args);
     // Hash Buffer keys by their bytes, as Command#getSlot does; decoding
     // them as UTF-8 can change the slot.
     const slot = Buffer.isBuffer(key)

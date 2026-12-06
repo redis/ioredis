@@ -235,6 +235,20 @@ describe("autoPipelining for cluster", () => {
     cluster.disconnect();
   });
 
+  it("should route call() by the regular command's key when a dynamic-keys custom command has the same name", async () => {
+    const cluster = new Cluster(hosts, { enableAutoPipelining: true });
+    await new Promise((resolve) => cluster.once("connect", resolve));
+
+    cluster.defineCommand("get", { lua: "return KEYS[1]" });
+
+    // call() sends a regular GET keyed by "1"; foo2 is served by another node.
+    expect(
+      await Promise.all([cluster.call("get", "1"), cluster.set("foo2", "bar")])
+    ).to.eql(["OK", "OK"]);
+
+    cluster.disconnect();
+  });
+
   it("should align late custom command results in an existing auto pipeline", async () => {
     const cluster = new Cluster(hosts, { enableAutoPipelining: true });
     await new Promise((resolve) => cluster.once("connect", resolve));
