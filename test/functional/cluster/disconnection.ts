@@ -142,4 +142,153 @@ describe("disconnection", () => {
     expect(clusterRetryStrategy.callCount).to.equal(1);
     cluster.disconnect();
   });
+
+  ["disconnect", "quit"].forEach((method) => {
+    it(`should cancel pending MOVED delayQueue retries on ${method}() without reopening connections`, async () => {
+      let sentMoved: () => void;
+      const movedSent = new Promise<void>((resolve) => (sentMoved = resolve));
+      const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];
+
+      new MockServer(
+        30001,
+        (argv, c) => {
+          if (argv[0] === "quit") {
+            c.destroy();
+            return;
+          }
+          if (argv[0] === "get" && argv[1] === "foo") {
+            sentMoved();
+            return new Error("MOVED 12182 127.0.0.1:30002");
+          }
+        },
+        slotTable
+      );
+
+      let targetConnections = 0;
+      const targetServer = new MockServer(30002, () => {}, slotTable);
+      targetServer.on("connect", () => {
+        targetConnections += 1;
+      });
+
+      const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+        retryDelayOnMoved: 150,
+      });
+      await new Promise((resolve) => cluster.once("ready", resolve));
+
+      const pendingCommand = cluster.get("foo").then(
+        () => {
+          throw new Error("Expected command to be rejected");
+        },
+        (err) => err
+      );
+      await movedSent;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const refreshSlotsCache = sinon.spy(cluster, "refreshSlotsCache");
+      const startedAt = Date.now();
+      await cluster[method]();
+
+      const err = await pendingCommand;
+      expect(err.message).to.equal("Cluster is ended.");
+      expect(Date.now() - startedAt).to.be.below(100);
+
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(cluster.status).to.equal("end");
+      expect(cluster.nodes()).to.have.lengthOf(0);
+      expect(targetConnections).to.equal(0);
+      expect(refreshSlotsCache.callCount).to.equal(0);
+    });
+  });
+
+  it("should cancel pending CLUSTERDOWN delayQueue timers on disconnect()", async () => {
+    let sentClusterDown: () => void;
+    const clusterDownSent = new Promise<void>(
+      (resolve) => (sentClusterDown = resolve)
+    );
+
+    new MockServer(
+      30001,
+      (argv) => {
+        if (argv[0] === "get" && argv[1] === "foo") {
+          sentClusterDown();
+          return new Error("CLUSTERDOWN The cluster is down");
+        }
+      },
+      [[0, 16383, ["127.0.0.1", 30001]]]
+    );
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+      retryDelayOnClusterDown: 150,
+    });
+    await new Promise((resolve) => cluster.once("ready", resolve));
+
+    const pendingCommand = cluster.get("foo").then(
+      () => {
+        throw new Error("Expected command to be rejected");
+      },
+      (err) => err
+    );
+    await clusterDownSent;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const refreshSlotsCache = sinon.spy(cluster, "refreshSlotsCache");
+    const startedAt = Date.now();
+    cluster.disconnect();
+
+    const err = await pendingCommand;
+    expect(err.message).to.equal("Cluster is ended.");
+    expect(Date.now() - startedAt).to.be.below(100);
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(refreshSlotsCache.callCount).to.equal(0);
+  });
+
+  it("should settle a pipeline waiting in delayQueue when disconnect() is called", async () => {
+    let sentClusterDown: () => void;
+    const clusterDownSent = new Promise<void>(
+      (resolve) => (sentClusterDown = resolve)
+    );
+    const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];
+
+    new MockServer(
+      30001,
+      (argv) => {
+        if (argv[0] === "get" && argv[1] === "foo") {
+          sentClusterDown();
+          return new Error("CLUSTERDOWN The cluster is down");
+        }
+      },
+      slotTable
+    );
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+      retryDelayOnClusterDown: 150,
+    });
+    await new Promise((resolve) => cluster.once("ready", resolve));
+
+    const pendingPipeline = cluster
+      .pipeline()
+      .get("foo")
+      .exec()
+      .then(
+        () => {
+          throw new Error("Expected pipeline to be rejected");
+        },
+        (err) => err
+      );
+    await clusterDownSent;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const refreshSlotsCache = sinon.spy(cluster, "refreshSlotsCache");
+    const startedAt = Date.now();
+    cluster.disconnect();
+
+    const err = await pendingPipeline;
+    expect(err.message).to.equal("Cluster is ended.");
+    expect(Date.now() - startedAt).to.be.below(100);
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(cluster.nodes()).to.have.lengthOf(0);
+    expect(refreshSlotsCache.callCount).to.equal(0);
+  });
 });

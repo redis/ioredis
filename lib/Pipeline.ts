@@ -1,5 +1,6 @@
 import * as calculateSlot from "./utils/calculateSlot";
 import { exists, hasFlag } from "@ioredis/commands";
+import { AbortError } from "redis-errors";
 import asCallback from "standard-as-callback";
 import { deprecate } from "util";
 import Redis from "./Redis";
@@ -231,6 +232,9 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           connectionClosed: exec,
           maxRedirections: () => {
             matched = false;
+          },
+          cancel: () => {
+            _this.reject(new AbortError("Cluster is ended."));
           },
           defaults: () => {
             matched = false;

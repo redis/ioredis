@@ -452,6 +452,7 @@ class Cluster<
 
     if (!reconnect) {
       this.manuallyClosing = true;
+      this.delayQueue.clear();
     }
     if (this.reconnectTimeout && !reconnect) {
       clearTimeout(this.reconnectTimeout);
@@ -489,6 +490,7 @@ class Cluster<
       this.reconnectTimeout = null;
     }
     this.clearNodesRefreshInterval();
+    this.delayQueue.clear();
 
     this.subscriber.stop();
 
@@ -755,6 +757,9 @@ class Cluster<
           connectionClosed: partialTry,
           maxRedirections: function (redirectionError) {
             reject.call(command, redirectionError);
+          },
+          cancel: function () {
+            reject.call(command, new AbortError("Cluster is ended."));
           },
           defaults: function () {
             reject.call(command, err);
@@ -1030,6 +1035,10 @@ class Cluster<
    * @ignore
    */
   handleError(error: Error, ttl: { value?: any }, handlers) {
+    if (this.status === "end" || this.manuallyClosing) {
+      handlers.defaults();
+      return;
+    }
     if (typeof ttl.value === "undefined") {
       ttl.value = this.options.maxRedirections;
     } else {
@@ -1058,7 +1067,7 @@ class Cluster<
         this.delayQueue.push(
           "moved",
           handlers.moved.bind(null, slot, errv[2]),
-          { timeout }
+          { timeout, onCancel: handlers.cancel || handlers.defaults }
         );
       } else {
         handlers.moved(slot, errv[2]);
@@ -1068,6 +1077,7 @@ class Cluster<
     } else if (errv[0] === "TRYAGAIN") {
       this.delayQueue.push("tryagain", handlers.tryagain, {
         timeout: this.options.retryDelayOnTryAgain,
+        onCancel: handlers.cancel || handlers.defaults,
       });
     } else if (
       errv[0] === "CLUSTERDOWN" &&
@@ -1076,6 +1086,7 @@ class Cluster<
       this.delayQueue.push("clusterdown", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnClusterDown,
         callback: this.refreshSlotsCache.bind(this),
+        onCancel: handlers.cancel || handlers.defaults,
       });
     } else if (
       error.message === CONNECTION_CLOSED_ERROR_MSG &&
@@ -1085,6 +1096,7 @@ class Cluster<
       this.delayQueue.push("failover", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnFailover,
         callback: this.refreshSlotsCache.bind(this),
+        onCancel: handlers.cancel || handlers.defaults,
       });
     } else {
       handlers.defaults();
@@ -1193,6 +1205,7 @@ class Cluster<
       }
 
       this.setStatus("end");
+      this.delayQueue.clear();
       this.flushQueue(new Error("None of startup nodes is available"));
     }
   }
