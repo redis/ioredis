@@ -8,6 +8,7 @@ import Command from "./Command";
 import { Callback, PipelineWriteableStream } from "./types";
 import { constants } from "buffer";
 import { noop } from "./utils";
+import { getNodeKey } from "./cluster/util";
 import Commander from "./utils/Commander";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
 
@@ -203,13 +204,16 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
         const cluster = this.redis as Cluster;
         cluster.handleError(commonError, this.leftRedirections, {
           moved: function (slot: number, key: string) {
-            _this.preferKey = key;
+            const mapped = cluster["natMapper"](key);
+            const mappedKey = getNodeKey(mapped);
+            cluster["connectionPool"].findOrCreate(mapped);
+            _this.preferKey = mappedKey;
             if (cluster.slots[slot]) {
-              if (cluster.slots[slot][0] !== key) {
-                cluster.slots[slot] = [key];
+              if (cluster.slots[slot][0] !== mappedKey) {
+                cluster.slots[slot] = [mappedKey];
               }
             } else {
-              cluster.slots[slot] = [key];
+              cluster.slots[slot] = [mappedKey];
             }
             cluster._groupsBySlot[slot] =
               cluster._groupsIds[cluster.slots[slot].join(";")];
@@ -217,7 +221,9 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
             _this.exec();
           },
           ask: function (_slot: string, key: string) {
-            _this.preferKey = key;
+            const mapped = cluster["natMapper"](key);
+            cluster["connectionPool"].findOrCreate(mapped);
+            _this.preferKey = getNodeKey(mapped);
             _this.exec();
           },
           tryagain: exec,

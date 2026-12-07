@@ -713,15 +713,15 @@ class Cluster<
           moved: function (slot, key) {
             debug("command %s is moved to %s", command.name, key);
             targetSlot = Number(slot);
+            const mapped = _this.natMapper(key);
+            const mappedKey = getNodeKey(mapped);
             if (_this.slots[slot]) {
-              _this.slots[slot][0] = key;
+              _this.slots[slot][0] = mappedKey;
             } else {
-              _this.slots[slot] = [key];
+              _this.slots[slot] = [mappedKey];
             }
             _this._groupsBySlot[slot] =
               _this._groupsIds[_this.slots[slot].join(";")];
-            const mapped = _this.natMapper(key);
-            const mappedKey = getNodeKey(mapped);
             if (
               lastRedis &&
               getNodeKey(lastRedis.options as RedisOptions) === mappedKey &&
