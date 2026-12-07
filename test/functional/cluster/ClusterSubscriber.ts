@@ -70,6 +70,31 @@ describe("ClusterSubscriber", () => {
     }
   });
 
+  it("inherits socket options from the selected node", () => {
+    const pool = new ConnectionPool({
+      commandTimeout: 100,
+      socketTimeout: 200,
+      keepAlive: 300,
+      noDelay: false,
+      family: 6,
+    });
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30000 });
+      subscriber.start();
+
+      const { options } = subscriber.getInstance();
+      expect(options.socketTimeout).to.equal(200);
+      expect(options.keepAlive).to.equal(300);
+      expect(options.noDelay).to.equal(false);
+      expect(options.family).to.equal(6);
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+    }
+  });
+
   it("selects from all node roles by default", () => {
     const pool = new ConnectionPool({});
     const getNodes = sinon.spy(pool, "getNodes");
