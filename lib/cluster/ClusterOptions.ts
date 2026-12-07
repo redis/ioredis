@@ -55,6 +55,27 @@ export interface ClusterOptions extends CommanderOptions {
   enableOfflineQueue?: boolean | undefined;
 
   /**
+   * Start `redisOptions.commandTimeout` when a command enters the cluster
+   * offline queue, where commands wait while the cluster is not ready. By
+   * default the timeout starts when the command is handed to a node, so it
+   * already covers that node's own offline queue but not the cluster's.
+   *
+   * A command that times out in the cluster offline queue is rejected and
+   * never sent. Commands batched by a pipeline, `multi()` or auto pipelining
+   * are excluded and keep waiting. Their timeout starts when they reach a node.
+   * Subscribe and unsubscribe commands, sharded or not, are excluded too,
+   * because a subscriber connection could still send one after it timed out.
+   *
+   * Has no effect unless `redisOptions.commandTimeout` is set.
+   *
+   * This option is removed in the next major version, where this becomes the
+   * default behavior.
+   *
+   * @default false
+   */
+  commandTimeoutIncludesOfflineQueue?: boolean | undefined;
+
+  /**
    * When enabled, ioredis only emits "ready" event when `CLUSTER INFO`
    * command reporting the cluster is ready for handling commands.
    *
@@ -134,9 +155,9 @@ export interface ClusterOptions extends CommanderOptions {
   slotsRefreshTimeout?: number | undefined;
 
   /**
-   * The milliseconds between every automatic slots refresh.
+   * The milliseconds between every automatic slots refresh. Disabled by default.
    *
-   * @default 5000
+   * @default undefined
    */
   slotsRefreshInterval?: number | undefined;
 
@@ -149,6 +170,22 @@ export interface ClusterOptions extends CommanderOptions {
    * @default false
    */
   shardedSubscribers?: boolean | undefined;
+
+  /**
+   * Interval in milliseconds for a liveness check on sharded subscriber
+   * connections. Must be at least 1000. Set to `null` to disable.
+   *
+   * Each subscriber sends PING once per interval. If a PING is still
+   * unanswered at the next interval, or the connection handshake takes
+   * longer than one interval, the subscriber disconnects and the cluster
+   * replaces it. The PING gets the full interval to answer even when
+   * `commandTimeout` is shorter. The first PING after connecting waits a
+   * random 50-200ms longer, so subscribers that connect together do not ping
+   * in lockstep.
+   *
+   * @default 10000
+   */
+  shardedSubscriberHealthCheckInterval?: number | null | undefined;
 
   /**
    * When a cluster node connection is closed, this function will be called
@@ -183,6 +220,7 @@ export interface ClusterOptions extends CommanderOptions {
         | "enableOfflineQueue"
         | "readOnly"
         | "himportFieldsets"
+        | "maintNotifications"
       >
     | undefined;
 
@@ -290,6 +328,7 @@ export const DEFAULT_CLUSTER_OPTIONS: ClusterOptions = {
   clusterRetryStrategy: (times) => Math.min(100 + times * 2, 2000),
   clusterNodeRetryStrategy: null,
   enableOfflineQueue: true,
+  commandTimeoutIncludesOfflineQueue: false,
   enableReadyCheck: true,
   scaleReads: "master",
   subscriberNodeRole: "all",
@@ -305,4 +344,5 @@ export const DEFAULT_CLUSTER_OPTIONS: ClusterOptions = {
   enableAutoPipelining: false,
   autoPipeliningIgnoredCommands: [],
   shardedSubscribers: false,
+  shardedSubscriberHealthCheckInterval: 10000,
 };

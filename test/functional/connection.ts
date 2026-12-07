@@ -32,11 +32,11 @@ describe("connection", function () {
       times += 1;
       if (times === 1) {
         expect(command.name).to.eql("hello");
-      } else if (times === 2 || times === 3) {
+      } else if (times === 2 || times === 3 || times === 4) {
         expect(command.name).to.eql("client");
-      } else if (times === 4) {
-        expect(command.name).to.eql("info");
       } else if (times === 5) {
+        expect(command.name).to.eql("info");
+      } else if (times === 6) {
         redis.disconnect();
         setImmediate(() => done());
       }
@@ -300,6 +300,22 @@ describe("connection", function () {
         redis.disconnect();
         done();
       });
+    });
+
+    it("should reconnect when connect() is called after disconnect() while connecting", async () => {
+      const redis = new Redis();
+      redis.disconnect();
+      await new Promise((resolve) => redis.once("end", resolve));
+
+      await redis.connect();
+      redis.stream.destroy();
+      const event = await new Promise((resolve) => {
+        redis.once("reconnecting", () => resolve("reconnecting"));
+        redis.once("end", () => resolve("end"));
+      });
+
+      expect(event).to.equal("reconnecting");
+      redis.disconnect();
     });
 
     it("should skip reconnecting when retryStrategy doesn't return a number", (done) => {

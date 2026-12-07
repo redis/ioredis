@@ -1,5 +1,6 @@
 import Redis from "../../lib/Redis";
 import { expect } from "chai";
+import { isReCluster } from "../helpers/re-config";
 
 describe("pub/sub", function () {
   it("should invoke the callback when subscribe successfully", (done) => {
@@ -225,6 +226,33 @@ describe("pub/sub", function () {
     expect(newCount).to.eql(0);
     await redis.set("foo", "bar");
     redis.disconnect();
+  });
+
+  [3, 2].forEach((protocol) => {
+    it(`should resolve argument-less (p)unsubscribe while the other kind stays subscribed (RESP${protocol})`, async function () {
+      // The Redis Enterprise proxy stops answering commands on the connection
+      // after an argument-less (P)UNSUBSCRIBE of a kind with no subscriptions.
+      if (isReCluster()) {
+        return this.skip();
+      }
+      const redis = new Redis({ protocol });
+      await redis.subscribe("foo");
+      expect(await redis.punsubscribe()).to.eql(1);
+      await redis.psubscribe("f?oo", "b?ar");
+      expect(await redis.punsubscribe()).to.eql(1);
+      await redis.psubscribe("f?oo");
+      expect(await redis.unsubscribe()).to.eql(1);
+      redis.disconnect();
+    });
+
+    it(`should resolve an uppercase argument-less PUNSUBSCRIBE while a channel stays subscribed (RESP${protocol})`, async () => {
+      const redis = new Redis({ protocol });
+      await redis.subscribe("foo");
+      await redis.psubscribe("f?oo");
+      expect(await redis.call("PUNSUBSCRIBE")).to.eql(1);
+      expect(await redis.call("UNSUBSCRIBE")).to.eql(0);
+      redis.disconnect();
+    });
   });
 
   it("should be able to send quit command in the subscriber mode", (done) => {

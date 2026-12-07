@@ -133,6 +133,7 @@ module.exports = {
   bitfield_ro: "unknown[]",
   bitop: "number",
   bitpos: "number",
+  bitrangeintarray: "number[]",
   blpop: "[string, string] | null",
   brpop: "[string, string] | null",
   brpoplpush: "string | null",
@@ -140,6 +141,10 @@ module.exports = {
   blmovem: "string[] | null",
   lmpop: "[key: string, members: string[]] | null",
   blmpop: "[key: string, members: string[]] | null",
+  bzmove: {
+    resp2: "[member: string, score: string][] | null",
+    resp3: "[member: string, score: Resp3Double<string>][] | null",
+  },
   bzpopmin: {
     resp2: "[key: string, member: string, score: string] | null",
     resp3: "[key: string, member: string, score: Resp3Double<string>] | null",
@@ -315,6 +320,7 @@ module.exports = {
   rpush: "number",
   rpushx: "number",
   sadd: "number",
+  saddex: "number",
   save: "'OK'",
   scard: "number",
   sdiff: "string[]",
@@ -325,6 +331,9 @@ module.exports = {
   setex: "'OK'",
   setnx: "number",
   setrange: "number",
+  sexpire: "number[]",
+  sexpireat: "number[]",
+  sexpiretime: "number[]",
   shutdown: "'OK'",
   sinter: "string[]",
   sintercard: "number",
@@ -337,10 +346,16 @@ module.exports = {
   smove: "number",
   sort: "number | unknown[]",
   sortRo: "unknown[]",
+  spersist: "number[]",
+  spexpire: "number[]",
+  spexpireat: "number[]",
+  spexpiretime: "number[]",
   spop: (types) => (types.length > 1 ? "string[]" : "string | null"),
+  spttl: "number[]",
   srandmember: (types) => (types.length > 1 ? "string[]" : "string | null"),
   srem: "number",
   strlen: "number",
+  sttl: "number[]",
   sunion: "string[]",
   sunioncard: "number",
   sunionstore: "number",
@@ -401,6 +416,14 @@ module.exports = {
   zintercard: "number",
   zinterstore: "number",
   zlexcount: "number",
+  zmove: {
+    resp2: "[member: string, score: string][] | null",
+    resp3: "[member: string, score: Resp3Double<string>][] | null",
+  },
+  zmovemember: {
+    resp2: "[member: string, score: string][] | null",
+    resp3: "[member: string, score: Resp3Double<string>][] | null",
+  },
   zpopmax: (types) =>
     types.length > 1
       ? { resp2: "string[]", resp3: "[member: string, score: Resp3Double<string>][]" }

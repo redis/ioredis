@@ -2,24 +2,39 @@ import { expect } from "chai";
 import SentinelIterator from "../../../../lib/connectors/SentinelConnector/SentinelIterator";
 
 describe("SentinelIterator", () => {
-  it("continues from the cursor and wraps around without mutating the options", () => {
-    const sentinels = [30001, 30002, 30003].map((port) => ({ port }));
-    const iter = new SentinelIterator(sentinels);
+  it("keeps cloned subscription traversal separate from discovery", () => {
+    const iter = new SentinelIterator([
+      { port: 30001 },
+      { port: 30002 },
+      { port: 30003 },
+    ]);
+    iter.next();
+    iter.next();
 
-    iter.rotateToCursor();
-    expect(iter.next().value.port).to.equal(30001);
+    const subscriptions = iter.clone();
+    subscriptions.reset(true);
+    subscriptions.add({ port: 30004 });
 
+    expect(subscriptions.next().value.port).to.equal(30002);
+    expect(iter.next().value.port).to.equal(30003);
+    expect(iter.next().done).to.equal(true);
+  });
+
+  it("continues from the cursor and wraps after the last sentinel", () => {
+    const iter = new SentinelIterator([
+      { port: 30001 },
+      { port: 30002 },
+      { port: 30003 },
+    ]);
+    iter.next();
     iter.rotateToCursor();
+
     expect(iter.next().value.port).to.equal(30002);
     expect(iter.next().value.port).to.equal(30003);
     expect(iter.next().value.port).to.equal(30001);
-    expect(iter.next().done).to.equal(true);
 
     iter.rotateToCursor();
     expect(iter.next().value.port).to.equal(30002);
-    expect(sentinels.map((sentinel) => sentinel.port)).to.deep.equal([
-      30001, 30002, 30003,
-    ]);
   });
 
   it("keep the options immutable", () => {

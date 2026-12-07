@@ -563,6 +563,25 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
   bitpos(key: RedisKey, bit: number | string, start: number | string, end: number | string, callback?: Callback<number>): Result<number, Context>;
 
   /**
+   * Returns the offsets of the set or clear bits in a range of a bitmap.
+   * - _group_: bitmap
+   * - _complexity_: O(N + M) where N is the number of bytes in the range for a string, or the number of bitmap containers in the range (and of runs of set bits in it, with ZEROS), and M is the number of returned integers. With LIMIT, the scan stops after count matches, or after completing their last byte in BYTE units.
+   * - _since_: 8.12.0
+   */
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', countToken: 'LIMIT', count: number | string, zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', countToken: 'LIMIT', count: number | string, zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, countToken: 'LIMIT', count: number | string, zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', countToken: 'LIMIT', count: number | string, callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', countToken: 'LIMIT', count: number | string, callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, zeros: 'ZEROS', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, countToken: 'LIMIT', count: number | string, callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', callback?: Callback<number[]>): Result<number[], Context>;
+  bitrangeintarray(key: RedisKey, start: number | string, end: number | string, callback?: Callback<number[]>): Result<number[], Context>;
+
+  /**
    * Removes protection flags from a key.
    * - _group_: generic
    * - _complexity_: O(1)
@@ -737,6 +756,21 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    */
   brpoplpush(source: RedisKey, destination: RedisKey, timeout: number | string, callback?: Callback<string | null>): Result<string | null, Context>;
   brpoplpushBuffer(source: RedisKey, destination: RedisKey, timeout: number | string, callback?: Callback<Buffer | null>): Result<Buffer | null, Context>;
+
+  /**
+   * Moves highest- or lowest-scoring members from one sorted set to another, preserving scores. Blocks until a member is available otherwise. Deletes the source sorted set if the last member was moved.
+   * - _group_: sorted-set
+   * - _complexity_: O(K*(log(N)+log(M))) where K is the number of moved members and N and M are the source and destination sizes.
+   * - _since_: 8.12.0
+   */
+  bzmove(source: RedisKey, destination: RedisKey, min: 'MIN', timeout: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  bzmoveBuffer(source: RedisKey, destination: RedisKey, min: 'MIN', timeout: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  bzmove(source: RedisKey, destination: RedisKey, max: 'MAX', timeout: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  bzmoveBuffer(source: RedisKey, destination: RedisKey, max: 'MAX', timeout: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  bzmove(source: RedisKey, destination: RedisKey, min: 'MIN', timeout: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  bzmoveBuffer(source: RedisKey, destination: RedisKey, min: 'MIN', timeout: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  bzmove(source: RedisKey, destination: RedisKey, max: 'MAX', timeout: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  bzmoveBuffer(source: RedisKey, destination: RedisKey, max: 'MAX', timeout: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
 
   /**
    * Removes and returns a member by score from one or more sorted sets. Blocks until a member is available otherwise. Deletes the sorted set if the last element was popped.
@@ -1431,6 +1465,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(N) where N is the number of keys that will be removed. When a key to remove holds a value other than a string, the individual complexity for this key is O(M) where M is the number of elements in the list, set, sorted set or hash. Removing a single key that holds a string value is O(1).
    * - _since_: 1.0.0
    */
+  del(keys: RedisKey | RedisKey[], callback?: Callback<number>): Result<number, Context>
   del(...args: [...keys: (RedisKey)[], callback: Callback<number>]): Result<number, Context>;
   del(...args: [keys: (RedisKey)[], callback: Callback<number>]): Result<number, Context>;
   del(...args: [...keys: (RedisKey)[]]): Result<number, Context>;
@@ -3423,6 +3458,85 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
   sadd(...args: [key: RedisKey, members: (string | Buffer | number)[]]): Result<number, Context>;
 
   /**
+   * Add one or more members to a given set key, and optionally set their expiration.
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of members being added.
+   * - _since_: 8.12.0
+   */
+  saddex(...args: [key: RedisKey, mnx: 'MNX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, secondsToken: 'EX', seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, millisecondsToken: 'PX', milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeSecondsToken: 'EXAT', unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, unixTimeMillisecondsToken: 'PXAT', unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, keepttl: 'KEEPTTL', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mnx: 'MNX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, mxx: 'MXX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number, Context>;
+  saddex(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number, Context>;
+
+  /**
    * Synchronously saves the database(s) to disk.
    * - _group_: server
    * - _complexity_: O(N) where N is the total number of keys in all databases
@@ -3727,6 +3841,71 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _since_: 2.2.0
    */
   setrange(key: RedisKey, offset: number | string, value: string | Buffer | number, callback?: Callback<number>): Result<number, Context>;
+
+  /**
+   * Set expiry for set member using relative time to expire (seconds)
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  sexpire(...args: [key: RedisKey, seconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpire(...args: [key: RedisKey, seconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
+   * Set expiry for set member using an absolute Unix timestamp (seconds)
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpireat(...args: [key: RedisKey, unixTimeSeconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
+   * Returns the expiration time of a set member as a Unix timestamp, in seconds.
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  sexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
 
   /**
    * Synchronously saves the database(s) to disk and shuts down the Redis server.
@@ -4109,6 +4288,82 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
   sort_ro(key: RedisKey, callback?: Callback<unknown>): Result<unknown, Context>;
 
   /**
+   * Removes the expiration time for each specified member
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  spersist(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spersist(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spersist(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spersist(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
+   * Set expiry for set member using relative time to expire (milliseconds)
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpire(...args: [key: RedisKey, milliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
+   * Set expiry for set member using an absolute Unix timestamp (milliseconds)
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, nx: 'NX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, xx: 'XX', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, gt: 'GT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, lt: 'LT', membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpireat(...args: [key: RedisKey, unixTimeMilliseconds: number | string, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
+   * Returns the expiration time of a set member as a Unix timestamp, in msec.
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  spexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spexpiretime(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
+
+  /**
    * Returns one or more random members from a set after removing them. Deletes the set if the last member was popped.
    * - _group_: set
    * - _complexity_: Without the count argument O(1), otherwise O(N) where N is the value of the passed count.
@@ -4118,6 +4373,17 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
   spopBuffer(key: RedisKey, callback?: Callback<Buffer | null>): Result<Buffer | null, Context>;
   spop(key: RedisKey, count: number | string, callback?: Callback<string[]>): Result<string[], Context>;
   spopBuffer(key: RedisKey, count: number | string, callback?: Callback<Buffer[]>): Result<Buffer[], Context>;
+
+  /**
+   * Returns the TTL in milliseconds of a set member.
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  spttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  spttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  spttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
 
   /**
    * Post a message to a shard channel
@@ -4180,6 +4446,17 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _since_: 2.2.0
    */
   strlen(key: RedisKey, callback?: Callback<number>): Result<number, Context>;
+
+  /**
+   * Returns the TTL in seconds of a set member.
+   * - _group_: set
+   * - _complexity_: O(N) where N is the number of specified members
+   * - _since_: 8.12.0
+   */
+  sttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[], callback: Callback<number[]>]): Result<number[], Context>;
+  sttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, ...members: (string | Buffer | number)[]]): Result<number[], Context>;
+  sttl(...args: [key: RedisKey, membersToken: 'MEMBERS', nummembers: number | string, members: (string | Buffer | number)[]]): Result<number[], Context>;
 
   /**
    * Listens for messages published to channels.
@@ -5593,6 +5870,56 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _since_: 2.8.9
    */
   zlexcount(key: RedisKey, min: string | Buffer | number, max: string | Buffer | number, callback?: Callback<number>): Result<number, Context>;
+
+  /**
+   * Moves highest- or lowest-scoring members, or a score range of members, from one sorted set to another, preserving scores. Deletes the source sorted set if the last member was moved.
+   * - _group_: sorted-set
+   * - _complexity_: O(log(N) + K*(log(N)+log(M))) where N and M are the source and destination sizes and K is the number of moved members.
+   * - _since_: 8.12.0
+   */
+  zmove(source: RedisKey, destination: RedisKey, min: 'MIN', countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, min: 'MIN', countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmove(source: RedisKey, destination: RedisKey, max: 'MAX', countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, max: 'MAX', countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmove(source: RedisKey, destination: RedisKey, byscore: 'BYSCORE', scoreMin: number | string, scoreMax: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, byscore: 'BYSCORE', scoreMin: number | string, scoreMax: number | string, countToken: 'COUNT', count: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmove(source: RedisKey, destination: RedisKey, min: 'MIN', callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, min: 'MIN', callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmove(source: RedisKey, destination: RedisKey, max: 'MAX', callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, max: 'MAX', callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmove(source: RedisKey, destination: RedisKey, byscore: 'BYSCORE', scoreMin: number | string, scoreMax: number | string, callback?: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmoveBuffer(source: RedisKey, destination: RedisKey, byscore: 'BYSCORE', scoreMin: number | string, scoreMax: number | string, callback?: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+
+  /**
+   * Moves specified members from one sorted set to another, preserving scores. Can restrict moves to members absent from or present in the destination. Deletes the source sorted set if the last member was moved.
+   * - _group_: sorted-set
+   * - _complexity_: O(K*(log(N)+log(M))) where K is the number of given members and N and M are the source and destination sizes.
+   * - _since_: 8.12.0
+   */
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, nx: 'NX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, xx: 'XX', membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>>]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[], callback: Callback<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>>]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, ...members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
+  zmovemember(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: string, score: string][] | null>, Resp3<[member: string, score: Resp3Double<string>][] | null>, Context>, Context>;
+  zmovememberBuffer(...args: [source: RedisKey, destination: RedisKey, membersToken: 'MEMBERS', numMembers: number | string, members: (string | Buffer | number)[]]): Result<RespShape<Resp2<[member: Buffer, score: Buffer][] | null>, Resp3<[member: Buffer, score: Resp3Double<Buffer>][] | null>, Context>, Context>;
 
   /**
    * Returns the highest- or lowest-scoring members from one or more sorted sets after removing them. Deletes the sorted set if the last member was popped.

@@ -107,12 +107,6 @@ export default class SentinelConnector extends AbstractConnector {
     const roleMatches: boolean = !info.role || expectedRole === info.role;
     if (!roleMatches) {
       debug("role invalid, expected %s, but got %s", expectedRole, info.role);
-      // Start from the next item.
-      // Note that `reset` will move the cursor to the previous element,
-      // so we advance two steps here.
-      this.sentinelIterator.next();
-      this.sentinelIterator.next();
-      this.sentinelIterator.reset(true);
     }
     return roleMatches;
   }
@@ -129,16 +123,17 @@ export default class SentinelConnector extends AbstractConnector {
     this.connecting = true;
     this.retryAttempts = 0;
 
+    // Resume discovery from its retry position, wrapping at the end of the list.
+    this.sentinelIterator.rotateToCursor();
+
     let lastError;
     let masterFallback = false;
     const noEligibleSlaveSentinels = new Set<Partial<SentinelAddress>>();
 
-    if (this.options.role === "slave-master") {
-      // Search the entire list, continuing from the next unvisited Sentinel.
-      this.sentinelIterator.rotateToCursor();
-    }
-
-    const connectToNext = async (): Promise<NetStream> => {
+    // Resolves to `null` when the caller should try again. Retrying through a
+    // loop instead of recursing keeps the promise chain from growing forever
+    // while the sentinels stay unreachable.
+    const connectToNext = async (): Promise<NetStream | null> => {
       const endpoint = this.sentinelIterator.next();
 
       if (endpoint.done) {
@@ -149,7 +144,7 @@ export default class SentinelConnector extends AbstractConnector {
           noEligibleSlaveSentinels.size > 0
         ) {
           masterFallback = true;
-          return connectToNext();
+          return null;
         }
         masterFallback = false;
         noEligibleSlaveSentinels.clear();
@@ -173,14 +168,14 @@ export default class SentinelConnector extends AbstractConnector {
         if (typeof retryDelay === "number") {
           eventEmitter("error", error);
           await new Promise((resolve) => setTimeout(resolve, retryDelay));
-          return connectToNext();
+          return null;
         } else {
           throw error;
         }
       }
 
       if (masterFallback && !noEligibleSlaveSentinels.has(endpoint.value)) {
-        return connectToNext();
+        return null;
       }
 
       let resolved: ResolvedAddress | null = null;
@@ -203,7 +198,7 @@ export default class SentinelConnector extends AbstractConnector {
         !masterFallback
       ) {
         noEligibleSlaveSentinels.add(endpoint.value);
-        return connectToNext();
+        return null;
       }
 
       const endpointAddress = endpoint.value.host + ":" + endpoint.value.port;
@@ -255,11 +250,18 @@ export default class SentinelConnector extends AbstractConnector {
           lastError = err;
         }
 
-        return connectToNext();
+        return null;
       }
     };
 
-    return connectToNext();
+    return (async () => {
+      for (;;) {
+        const stream = await connectToNext();
+        if (stream) {
+          return stream;
+        }
+      }
+    })();
   }
 
   private async updateSentinels(client: RedisClient): Promise<void> {
@@ -408,14 +410,15 @@ export default class SentinelConnector extends AbstractConnector {
     if (!this.options.failoverDetector) {
       return;
     }
-    // Move the current sentinel to the first position
-    this.sentinelIterator.reset(true);
+    // Subscription discovery must not change the connection retry position.
+    const sentinelIterator = this.sentinelIterator.clone();
+    sentinelIterator.reset(true);
 
     const sentinels: Sentinel[] = [];
 
     // In case of a large amount of sentinels, limit the number of concurrent connections
     while (sentinels.length < this.options.sentinelMaxConnections) {
-      const { done, value } = this.sentinelIterator.next();
+      const { done, value } = sentinelIterator.next();
 
       if (done) {
         break;
@@ -428,6 +431,15 @@ export default class SentinelConnector extends AbstractConnector {
         replyMapping: "legacy",
       });
 
+      client.on("error", (err: Error) => {
+        debug(
+          "Error from failover sentinel %s:%s (%s)",
+          value.host || "127.0.0.1",
+          value.port || 26379,
+          err.message
+        );
+      });
+
       client.on("reconnecting", () => {
         // Tests listen to this event
         this.emitter?.emit("sentinelReconnecting");
@@ -436,8 +448,6 @@ export default class SentinelConnector extends AbstractConnector {
       sentinels.push({ address: value, client });
     }
 
-    this.sentinelIterator.reset(false);
-
     if (this.failoverDetector) {
       // Clean up previous detector
       this.failoverDetector.cleanup();
@@ -445,8 +455,23 @@ export default class SentinelConnector extends AbstractConnector {
 
     const failoverDetector = new FailoverDetector(this, sentinels);
     this.failoverDetector = failoverDetector;
-    // QUIT closes the stream without calling the connector's disconnect().
-    this.stream.once("close", () => failoverDetector.cleanup());
+    const stream = this.stream;
+    const emitter = this.emitter;
+    const onReady = () => {
+      if (this.stream === stream) {
+        // Preserve the current Sentinel's priority only after the node is ready.
+        this.sentinelIterator.reset(true);
+      }
+    };
+    emitter?.once("ready", onReady);
+
+    // QUIT and server-side closes end the stream without calling the
+    // connector's disconnect(). A +switch-master reaching this detector while
+    // the reconnect resolves the master would otherwise end the client.
+    stream.once("close", () => {
+      emitter?.removeListener("ready", onReady);
+      failoverDetector.cleanup();
+    });
     await failoverDetector.subscribe();
 
     // Tests listen to this event

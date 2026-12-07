@@ -4,6 +4,7 @@
 [![Coverage Status](https://coveralls.io/repos/github/luin/ioredis/badge.svg?branch=main)](https://coveralls.io/github/luin/ioredis?branch=main)
 [![Commitizen friendly](https://img.shields.io/badge/commitizen-friendly-brightgreen.svg)](http://commitizen.github.io/cz-cli/)
 [![semantic-release](https://img.shields.io/badge/%20%20%F0%9F%93%A6%F0%9F%9A%80-semantic--release-e10079.svg)](https://github.com/semantic-release/semantic-release)
+[![Protected by Tracebit Community Edition](.github/assets/tracebit-badge-compact.svg)](https://community.tracebit.com/supplychainattacks)
 
 [![Discord](https://img.shields.io/discord/697882427875393627.svg?style=social&logo=discord)](https://discord.gg/redis)
 [![Twitch](https://img.shields.io/twitch/status/redisinc?style=social)](https://www.twitch.tv/redisinc)
@@ -599,6 +600,12 @@ const redis = new Redis({
 });
 ```
 
+By default, commands defined with the `scripts` constructor option are inherited by
+`redis.duplicate()`, because it copies the connection options. Commands added
+later with `defineCommand()` belong to that instance and are not inherited.
+Use the `scripts` option when duplicated connections need the same custom
+commands, or call `defineCommand()` on each new instance.
+
 ### TypeScript Usages
 
 You can refer to [the example](examples/typescript/scripts.ts) for how to declare your custom commands.
@@ -680,9 +687,10 @@ Redis.Command.setReplyTransformer("hgetall", (result) => {
 });
 ```
 
-There are three built-in transformers, two argument transformers for `hmset` & `mset` and
+There are built-in argument transformers for `hset`, `hmset`, `mset` & `msetnx` and
 a reply transformer for `hgetall`. Transformers for `hmset` and `hgetall` were mentioned
-above, and the transformer for `mset` is similar to the one for `hmset`:
+above, `hset` uses the same one as `hmset`, and the transformer for `mset` and `msetnx`
+is similar to the one for `hmset`:
 
 ```javascript
 redis.mset({ k1: "v1", k2: "v2" });
@@ -799,6 +807,8 @@ stream.on("end", () => {
   console.log("all keys have been visited");
 });
 ```
+
+For Redis Cluster, `scanStream` is available on the individual node connections, not on the `Cluster` instance. A `SCAN` cursor belongs to one node and does not visit the whole cluster. See [running commands on multiple cluster nodes](#running-commands-to-multiple-nodes) for a per-master scanning example.
 
 `scanStream` accepts an option, with which you can specify the `MATCH` pattern, the `TYPE` filter, and the `COUNT` argument:
 
@@ -1088,11 +1098,13 @@ redis.set("foo", "bar");
 The arguments passed to the constructor are different from the ones you use to connect to a single node, where:
 
 - `name` identifies a group of Redis instances composed of a master and one or more slaves (`mymaster` in the example);
+- `sentinelUsername` (optional) username for Sentinel instances.
 - `sentinelPassword` (optional) password for Sentinel instances.
 - `sentinels` are a list of sentinels to connect to. The list does not need to enumerate all your sentinel instances, but a few so that if one is down the client will try the next one.
 - `role` (optional) defaults to `master`. Use `slave` to connect to a random slave, or `slave-master` to prefer a slave and fall back to the master when no eligible slaves are available.
 - `preferredSlaves` (optional) can be used to prefer a particular slave or set of slaves based on priority. It accepts a function or array.
-- `enableTLSForSentinelMode` (optional) set to true if connecting to sentinel instances that are encrypted
+- `enableTLSForSentinelMode` (optional) set to true to connect to the master or slave returned by the sentinels over TLS, using the `tls` option. Without it, `tls` is ignored in Sentinel mode.
+- `sentinelTLS` (optional) TLS options for the connections to the sentinel instances themselves. Set this if your sentinels are encrypted.
 
 ioredis **guarantees** that the node you connected to is always a master even after a failover. When a failover happens, instead of trying to reconnect to the failed node (which will be demoted to slave when it's available again), ioredis will ask sentinels for the new master node and connect to it. All commands sent during the failover are queued and will be executed when the new connection is established so that none of the commands will be lost.
 
@@ -1140,6 +1152,8 @@ const redis = new Redis({
   preferredSlaves: preferredSlaves,
 });
 ```
+
+Redis node connection retries continue with the next known Sentinel and wrap around the list. With `failoverDetector` enabled, reconnecting after a ready connection closes starts with the Sentinel that resolved it.
 
 Besides the `retryStrategy` option, there's also a `sentinelRetryStrategy` in Sentinel mode which will be invoked when all the sentinel nodes are unreachable during connecting. If `sentinelRetryStrategy` returns a valid delay time, ioredis will try to reconnect from scratch. The default value of `sentinelRetryStrategy` is:
 
@@ -1212,6 +1226,14 @@ cluster.get("foo", (err, res) => {
 
     - `dnsLookup`: Alternative DNS lookup function (`dns.lookup()` is used by default). It may be useful to override this in special cases, such as when AWS ElastiCache used with TLS enabled.
     - `enableOfflineQueue`: Similar to the `enableOfflineQueue` option of `Redis` class.
+    - `commandTimeoutIncludesOfflineQueue`: When enabled, `redisOptions.commandTimeout` starts when a command enters the cluster offline
+      queue, where commands wait while the cluster is not ready. By default the timeout starts when the command is handed to a node, so
+      it already covers that node's own offline queue but not the cluster's. A command that times out in the cluster offline queue is
+      rejected with `Command timed out` and is never sent. Commands batched by a pipeline, `multi()` or `enableAutoPipelining` are
+      excluded and keep waiting. Their timeout starts when they reach a node. Subscribe and unsubscribe commands, sharded or not, are
+      excluded too, because a subscriber connection could still send one after it timed out. The option has no effect unless
+      `redisOptions.commandTimeout` is set. The default is `false`. This option is removed in the next major version, where this
+      becomes the default behavior.
     - `enableReadyCheck`: When enabled, "ready" event will only be emitted when `CLUSTER INFO` command
       reporting the cluster is ready for handling commands. Otherwise, it will be emitted immediately after "connect" is emitted.
     - `scaleReads`: Config where to send the read queries. See below for more details.
@@ -1297,20 +1319,27 @@ Sometimes you may want to send a command to multiple nodes (masters or slaves) o
 `Cluster#nodes()` accepts a parameter role, which can be "master", "slave" and "all" (default), and returns an array of `Redis` instance. For example:
 
 ```javascript
-// Send `FLUSHDB` command to all slaves:
+// Send `PING` command to all slaves:
 const slaves = cluster.nodes("slave");
-Promise.all(slaves.map((node) => node.flushdb()));
+Promise.all(slaves.map((node) => node.ping()));
 
-// Get keys of all the masters:
-const masters = cluster.nodes("master");
-Promise.all(
-  masters
-    .map((node) => node.keys())
-    .then((keys) => {
-      // keys: [['key1', 'key2'], ['key3', 'key4']]
-    })
-);
+// Incrementally scan keys on every master after the cluster is ready:
+async function scanClusterKeys() {
+  for (const node of cluster.nodes("master")) {
+    for await (const keys of node.scanStream({ match: "user:*", count: 100 })) {
+      for (const key of keys) {
+        console.log(key);
+      }
+    }
+  }
+}
+
+cluster.once("ready", () => {
+  scanClusterKeys().catch(console.error);
+});
 ```
+
+`cluster.scan()` is a keyless command and is routed to a random node, so reusing its cursor across calls cannot scan the entire cluster reliably. Keep each scan on the same node connection, as above, and scan masters rather than replicas to avoid visiting replicated copies. Empty batches and duplicate keys are normal `SCAN` behavior; process keys idempotently when needed. The master list is a snapshot: a scan during resharding or failover is not a consistent cluster-wide snapshot and may need to be repeated once the topology stabilizes.
 
 ### NAT Mapping
 
@@ -1371,10 +1400,14 @@ However there are some differences when using transaction and pipeline in Cluste
 0. All keys in a pipeline should belong to slots served by the same node, since ioredis sends all commands in a pipeline to the same node.
 1. You can't use `multi` without pipeline (aka `cluster.multi({ pipeline: false })`). This is because when you call `cluster.multi({ pipeline: false })`, ioredis doesn't know which node the `multi` command should be sent to.
 
-When any commands in a pipeline receives a `MOVED` or `ASK` error, ioredis will resend the whole pipeline to the specified node automatically if all of the following conditions are satisfied:
+When a command in a pipeline (including an auto pipeline) receives its own `MOVED`, `ASK` or `TRYAGAIN` error, ioredis resends only that command, the same way it retries a command sent without a pipeline: it follows `retryDelayOnMoved`, `retryDelayOnTryAgain` and `maxRedirections`, and a `MOVED` updates the slot table. Redis returns these errors before running the command, so the command was not executed. Commands that succeeded are not sent again, and every result stays at its original position. The pipeline resolves after the last resent command settles. With `maxRedirections: 0`, nothing is resent and the error is returned as is.
+
+Commands inside `multi()`/`exec()` are not resent one by one. In a pipeline that contains `multi()`, only read-only commands outside the transaction are resent on their own; the transaction and any other write are left to the whole-pipeline retry. For a transaction, and for other errors such as `CLUSTERDOWN` or a closed connection, ioredis resends the whole pipeline automatically if all of the following conditions are satisfied:
 
 0. All errors received in the pipeline are the same. For example, we won't resend the pipeline if we got two `MOVED` errors pointing to different nodes.
 1. All commands executed successfully are readonly commands. This makes sure that resending the pipeline won't have side effects.
+
+A pipeline does not guarantee the order in which its commands take effect when one of them is resent. For example, in a pipeline of `MSET {t}a 1 {t}b 1` followed by `SET {t}a 2`, sent while `{t}b` is being migrated, the `MSET` can get `TRYAGAIN` while the `SET` succeeds. When the `MSET` is resent later, `{t}a` ends as `1`. Commands sent without a pipeline in the same tick behave the same way. If your commands must take effect in a fixed order, send them in a `multi()` transaction on keys that share a hash tag.
 
 ### Pub/Sub
 
@@ -1401,11 +1434,14 @@ For sharded Pub/Sub, use the `spublish` and `ssubscribe` commands instead of the
 
 1. Instead of a single subscriber connection, there is now one subscriber connection per shard. Because of the potential overhead, you can enable or disable the use of the cluster subscriber group with the `shardedSubscribers` option. By default, this option is set to `false`, meaning sharded subscriptions are disabled. You should enable this option when establishing your cluster connection before using `ssubscribe`.
 2. All channel names that you pass to a single `ssubscribe` need to map to the same hash slot. You can call `ssubscribe` multiple times on the same cluster client instance to subscribe to channels across slots. The cluster's subscriber group takes care of forwarding the `ssubscribe` command to the shard that is responsible for the channels.
+3. A subscriber connection can stay open while the node stops answering its commands. To detect this, each subscriber connection sends `PING` once per interval, which the `shardedSubscriberHealthCheckInterval` option sets in milliseconds. If a `PING` is still unanswered at the next interval, or the connection handshake takes longer than one interval, the subscriber disconnects, and the cluster replaces the connection and emits `-node`. By default, the interval is 10 seconds (`10000`), and it must be at least `1000`. Set the option to `null` to disable the check.
 
 The following basic example shows you how to use sharded Pub/Sub:
 
 ```javascript
-const cluster: Cluster = new Cluster([{ host: host, port: port }], {
+const Redis = require("ioredis");
+
+const cluster = new Redis.Cluster([{ host: "127.0.0.1", port: 6380 }], {
   shardedSubscribers: true,
 });
 
@@ -1417,7 +1453,7 @@ cluster.on("smessage", (channel, message) => {
 //Subscribe to the channels on the same slot
 cluster
   .ssubscribe("channel{my}:1", "channel{my}:2")
-  .then((count: number) => {
+  .then((count) => {
     console.log(count);
   })
   .catch((err) => {
@@ -1427,7 +1463,7 @@ cluster
 //Publish a message
 cluster
   .spublish("channel{my}:1", "This is a test message to my first channel.")
-  .then((value: number) => {
+  .then(() => {
     console.log("Published a message to channel{my}:1");
   });
 ```
@@ -1516,7 +1552,7 @@ In auto pipelining mode, all commands issued during an event loop are enqueued i
 
 This feature can dramatically improve throughput and avoids HOL blocking. In our benchmarks, the improvement was between 35% and 50%.
 
-While an automatic pipeline is executing, all new commands will be enqueued in a new pipeline which will be executed as soon as the previous finishes.
+While an automatic pipeline is executing, other commands that use the same automatic queue wait for the next pipeline. Explicit `pipeline()` and `multi()` batches are sent separately when you call `exec()`. A transaction created with `multi()` keeps its own `MULTI`/`EXEC` boundary.
 
 When using Redis Cluster, one pipeline per node is created. Commands are assigned to pipelines according to which node serves the slot.
 

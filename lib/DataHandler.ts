@@ -8,12 +8,26 @@ import {
 import Deque = require("denque");
 import { EventEmitter } from "events";
 import Command from "./Command";
-import { Debug } from "./utils";
-import SubscriptionSet, { ChannelName } from "./SubscriptionSet";
+import { Debug, toError } from "./utils";
+import SubscriptionSet, { ChannelName, DelSet } from "./SubscriptionSet";
 import { Decoder, RESP_TYPES } from "./resp/decoder";
 import { TypeMapping } from "./resp/types";
+import {
+  parseMaintenanceNotification,
+  type MaintenanceNotification,
+} from "./maintNotifications";
+import { createDiagnosticChannel } from "./utils/diagnostics";
 
 const debug = Debug("dataHandler");
+
+/**
+ * Emitted on the client when a reply empties `commandQueue`. A symbol keeps
+ * this internal drain signal from becoming an accidental public event.
+ */
+export const COMMAND_QUEUE_DRAINED = Symbol("ioredis:commandQueueDrained");
+const maintenanceChannel = createDiagnosticChannel<MaintenanceNotification>(
+  "ioredis:maintenance"
+);
 
 type ReplyData = null | boolean | string | Buffer | number | Array<ReplyData>;
 
@@ -32,6 +46,9 @@ export interface Condition {
   // Internal connection gate. While true, only handshake commands are writable;
   // user commands are queued so they cannot race ahead of the ready check.
   handshake: boolean;
+  // True while the server holds a WATCH for this connection: a WATCH was
+  // written and no UNWATCH, EXEC, DISCARD, or RESET has cleared it yet.
+  watching: boolean;
 }
 
 export type FlushQueueOptions = {
@@ -42,6 +59,7 @@ export type FlushQueueOptions = {
 export interface DataHandledable extends EventEmitter {
   stream: NetStream;
   status: string;
+  readonly mode: "normal" | "subscriber" | "monitor";
   condition: Condition | null;
   commandQueue: Deque<CommandItem>;
 
@@ -52,14 +70,23 @@ export interface DataHandledable extends EventEmitter {
     options: FlushQueueOptions
   ): void;
   handleReconnection(err: Error, item: CommandItem): void;
+  silentEmit(eventName: string, arg?: unknown): boolean;
 }
 
 interface ParserOptions {
   stringNumbers: boolean;
   replyMapping: ReplyMappingMode;
+  onMaintenanceNotification?: (
+    notification: MaintenanceNotification
+  ) => void | Promise<void>;
 }
 
 export default class DataHandler {
+  private onMaintenanceNotification?: (
+    notification: MaintenanceNotification
+  ) => void | Promise<void>;
+  private readonly onData: (data: Buffer) => void;
+
   constructor(private redis: DataHandledable, parserOptions: ParserOptions) {
     // Parser options can't change over the lifetime of a connection, so the
     // mapping is resolved once instead of per reply.
@@ -77,14 +104,29 @@ export default class DataHandler {
       },
     });
 
-    // prependListener ensures the parser receives and processes data before socket timeout checks are performed
-    redis.stream.prependListener("data", (data) => {
+    this.onData = (data) => {
       try {
         decoder.write(data);
       } catch (err) {
         this.returnFatalError(err as Error);
       }
-    });
+    };
+    this.rebind(redis, parserOptions.onMaintenanceNotification);
+  }
+
+  /**
+   * Attaches to a new owner after the previous stream listeners were removed.
+   * Keep the decoder and its callbacks intact: an unfinished frame may have
+   * captured a callback that must dispatch through this handler's new owner.
+   */
+  rebind(
+    redis: DataHandledable,
+    onMaintenanceNotification: ParserOptions["onMaintenanceNotification"]
+  ): void {
+    this.redis = redis;
+    this.onMaintenanceNotification = onMaintenanceNotification;
+    // prependListener ensures the parser receives and processes data before socket timeout checks are performed
+    redis.stream.prependListener("data", this.onData);
     // prependListener() doesn't enable flowing mode automatically - we need to resume the stream manually
     redis.stream.resume();
   }
@@ -116,7 +158,7 @@ export default class DataHandler {
 
     (err as any).command = {
       name: item.command.name,
-      args: item.command.args,
+      args: Command.redactSensitiveArgs(item.command.name, item.command.args),
     };
 
     // A MOVED reply to SSUBSCRIBE means the shard channel's slot migrated.
@@ -168,6 +210,12 @@ export default class DataHandler {
         this.redis.commandQueue.unshift(item);
       }
     } else {
+      if (item.command.name === "monitor" && this.redis.mode === "monitor") {
+        // Redis may send the first MONITOR lines in the same chunk as the
+        // "+OK", and the decoder hands them over synchronously. Switch to
+        // monitoring now so they are not taken as replies to queued commands.
+        this.redis.status = "monitoring";
+      }
       item.command.resolve(reply);
     }
   }
@@ -177,7 +225,27 @@ export default class DataHandler {
       return;
     }
 
-    const replyType = reply[0].toString();
+    const replyTypeValue = reply[0];
+
+    const replyType =
+      typeof replyTypeValue === "string" || Buffer.isBuffer(replyTypeValue)
+        ? replyTypeValue.toString()
+        : null;
+
+    if (!replyType) {
+      return;
+    }
+
+    const maintenanceNotification = parseMaintenanceNotification(
+      reply,
+      replyType
+    );
+
+    if (maintenanceNotification) {
+      this.handleMaintenanceNotification(maintenanceNotification);
+      return;
+    }
+
     debug('receive push "%s"', replyType);
 
     switch (replyType) {
@@ -230,12 +298,35 @@ export default class DataHandler {
         if (!item) {
           return;
         }
-        if (!fillUnsubCommand(item.command, count)) {
+        if (!fillUnsubCommand(item.command, count, this.redis.condition)) {
           this.redis.commandQueue.unshift(item);
         }
         break;
       }
     }
+  }
+
+  private handleMaintenanceNotification(
+    notification: MaintenanceNotification
+  ): void {
+    maintenanceChannel.publish(notification);
+
+    const handler = this.onMaintenanceNotification;
+    if (!handler) {
+      return;
+    }
+
+    try {
+      void Promise.resolve(handler(notification)).catch((err) => {
+        this.reportMaintenanceError(err);
+      });
+    } catch (err) {
+      this.reportMaintenanceError(err);
+    }
+  }
+
+  private reportMaintenanceError(err: unknown): void {
+    this.dispatch(() => this.redis.silentEmit("error", toError(err)));
   }
 
   // Cluster sends unsolicited `sunsubscribe` pushes on slot migration; those
@@ -332,7 +423,7 @@ export default class DataHandler {
         if (!item) {
           return;
         }
-        if (!fillUnsubCommand(item.command, count)) {
+        if (!fillUnsubCommand(item.command, count, this.redis.condition)) {
           this.redis.commandQueue.unshift(item);
         }
         break;
@@ -390,6 +481,22 @@ export default class DataHandler {
       );
       this.redis.emit("error", error);
       return null;
+    }
+    if (
+      this.redis.commandQueue.length === 0 &&
+      this.redis.listenerCount(COMMAND_QUEUE_DRAINED) > 0
+    ) {
+      // Reply handling may put the shifted command back (partially
+      // acknowledged multi-channel (un)subscribe) or resend it
+      // (reconnectOnError), so only signal the drain once the current
+      // processing turn completes with the queue still empty. The listener
+      // check keeps the hot reply path free of deferred work unless a
+      // drain waiter actually exists.
+      process.nextTick(() => {
+        if (this.redis.commandQueue.length === 0) {
+          this.redis.emit(COMMAND_QUEUE_DRAINED);
+        }
+      });
     }
     return item;
   }
@@ -482,14 +589,21 @@ function fillSubCommand(command: Respondable, count: string | Buffer | number) {
 
 function fillUnsubCommand(
   command: Respondable,
-  count: string | Buffer | number
+  count: string | Buffer | number,
+  condition?: Condition
 ) {
   let remainingReplies = remainingRepliesMap.has(command)
     ? remainingRepliesMap.get(command)
     : command.args.length;
 
   if (remainingReplies === 0) {
-    if (Number(count) === 0) {
+    // The count also covers the other kind, which may stay subscribed.
+    const subscriber = condition?.subscriber;
+    if (
+      Number(count) === 0 ||
+      (subscriber &&
+        subscriber.size(command.name.toLowerCase() as DelSet) === 0)
+    ) {
       remainingRepliesMap.delete(command);
       command.resolve(count);
       return true;

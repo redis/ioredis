@@ -44,6 +44,8 @@ expectType<Promise<string | null>>(redis.set("key", "bar", "GET"));
 expectType<Promise<number>>(redis.del("key"));
 expectType<Promise<number>>(redis.del(["key1", "key2"]));
 expectType<Promise<number>>(redis.del("key1", "key2"));
+const keys: string | string[] = "key";
+expectType<Promise<number>>(redis.del(keys));
 
 // INCR
 expectType<Promise<number>>(redis.incr("key"));
@@ -73,9 +75,7 @@ expectType<Promise<Record<string, Buffer>>>(redis.hgetallBuffer("key"));
 expectType<Promise<"OK">>(
   redis.himport("PREPARE", "fieldset", "field1", Buffer.from("field2"))
 );
-expectType<Promise<"OK">>(
-  redis.himport("SET", "key", "fieldset", "value1", 2)
-);
+expectType<Promise<"OK">>(redis.himport("SET", "key", "fieldset", "value1", 2));
 expectType<Promise<number>>(redis.himport("DISCARD", "fieldset"));
 expectType<Promise<number>>(redis.himport("DISCARDALL"));
 expectError(redis.himport("UNKNOWN", "fieldset"));
@@ -126,15 +126,7 @@ expectType<Promise<string[] | null>>(
   redis.lmovem("source", "destination", "LEFT", "RIGHT")
 );
 expectType<Promise<string[] | null>>(
-  redis.lmovem(
-    "source",
-    "destination",
-    "LEFT",
-    "RIGHT",
-    "COUNT",
-    2,
-    "BULK"
-  )
+  redis.lmovem("source", "destination", "LEFT", "RIGHT", "COUNT", 2, "BULK")
 );
 expectType<Promise<Buffer[] | null>>(
   redis.lmovemBuffer(
@@ -148,16 +140,7 @@ expectType<Promise<Buffer[] | null>>(
   )
 );
 expectType<Promise<string[] | null>>(
-  redis.blmovem(
-    "source",
-    "destination",
-    "LEFT",
-    "RIGHT",
-    0,
-    "COUNT",
-    2,
-    "BULK"
-  )
+  redis.blmovem("source", "destination", "LEFT", "RIGHT", 0, "COUNT", 2, "BULK")
 );
 expectType<Promise<Buffer[] | null>>(
   redis.blmovemBuffer("source", "destination", "RIGHT", "LEFT", "0")
@@ -188,6 +171,75 @@ expectType<Promise<number>>(redis.sunioncard(2, "s1", "s2", "LIMIT", 1));
 expectType<Promise<number>>(redis.sunioncard(2, "s1", "s2", "APPROX"));
 expectType<Promise<number>>(
   redis.sunioncard(2, "s1", "s2", "APPROX", "LIMIT", 1)
+);
+
+// Set member expiration commands
+expectType<Promise<number>>(redis.saddex("key", "MEMBERS", 1, "member"));
+expectType<Promise<number>>(
+  redis.saddex("key", "MNX", "EX", 60, "MEMBERS", 2, "m1", "m2")
+);
+expectType<Promise<number>>(
+  redis.saddex("key", "MXX", "KEEPTTL", "MEMBERS", 2, ["m1", "m2"])
+);
+expectType<Promise<number[]>>(
+  redis.sexpire("key", 60, "NX", "MEMBERS", 1, "member")
+);
+expectType<Promise<number[]>>(
+  redis.sexpireat("key", 1_700_000_000, "MEMBERS", 1, "member")
+);
+expectType<Promise<number[]>>(redis.sexpiretime("key", "MEMBERS", 1, "member"));
+expectType<Promise<number[]>>(redis.spersist("key", "MEMBERS", 1, "member"));
+expectType<Promise<number[]>>(
+  redis.spexpire("key", 60_000, "GT", "MEMBERS", 1, "member")
+);
+expectType<Promise<number[]>>(
+  redis.spexpireat("key", 1_700_000_000_000, "MEMBERS", 1, "member")
+);
+expectType<Promise<number[]>>(
+  redis.spexpiretime("key", "MEMBERS", 1, "member")
+);
+expectType<Promise<number[]>>(redis.spttl("key", "MEMBERS", 1, "member"));
+expectType<Promise<number[]>>(redis.sttl("key", "MEMBERS", 2, ["m1", "m2"]));
+
+// BITRANGEINTARRAY
+expectType<Promise<number[]>>(redis.bitrangeintarray("key", 0, -1));
+expectType<Promise<number[]>>(redis.bitrangeintarray("key", 0, -1, "BIT"));
+expectType<Promise<number[]>>(
+  redis.bitrangeintarray("key", 0, -1, "BYTE", "LIMIT", 10)
+);
+expectType<Promise<number[]>>(
+  redis.bitrangeintarray("key", 0, -1, "BIT", "LIMIT", 10, "ZEROS")
+);
+expectType<Promise<number[]>>(redis.bitrangeintarray("key", 0, -1, "ZEROS"));
+
+// ZMOVE / BZMOVE / ZMOVEMEMBER
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.zmove("src", "dst", "MIN")
+);
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.zmove("src", "dst", "MAX", "COUNT", 2)
+);
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.zmove("src", "dst", "BYSCORE", "(1", "+inf", "COUNT", 2)
+);
+expectType<Promise<[member: Buffer, score: Buffer][] | null>>(
+  redis.zmoveBuffer("src", "dst", "MIN")
+);
+expectError(redis.zmove("src", "dst"));
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.bzmove("src", "dst", "MIN", 1)
+);
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.bzmove("src", "dst", "MAX", 1, "COUNT", 2)
+);
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.zmovemember("src", "dst", "MEMBERS", 2, "a", "b")
+);
+expectType<Promise<[member: string, score: string][] | null>>(
+  redis.zmovemember("src", "dst", "NX", "MEMBERS", 2, ["a", "b"])
+);
+expectType<Promise<[member: Buffer, score: Buffer][] | null>>(
+  redis.zmovememberBuffer("src", "dst", "XX", "MEMBERS", 1, "a")
 );
 
 // ZADD
@@ -262,7 +314,9 @@ expectType<Promise<(string | number)[]>>(redis.arinfo("key"));
 expectType<Promise<(Buffer | number)[]>>(redis.arinfoBuffer("key", "FULL"));
 expectType<Promise<number>>(redis.arinsert("key", "a", "b"));
 expectType<Promise<(string | null)[]>>(redis.arlastitems("key", 2));
-expectType<Promise<(Buffer | null)[]>>(redis.arlastitemsBuffer("key", 2, "REV"));
+expectType<Promise<(Buffer | null)[]>>(
+  redis.arlastitemsBuffer("key", 2, "REV")
+);
 expectType<Promise<number>>(redis.arlen("key"));
 expectType<Promise<(string | null)[]>>(redis.armget("key", 0, 1));
 expectType<Promise<(Buffer | null)[]>>(redis.armgetBuffer("key", 0, 1));
@@ -297,6 +351,11 @@ redis.hgetdelBuffer("key", "FIELDS", 1, "field", (err, res) => {
 redis.hgetexBuffer("key", "EX", 60, "FIELDS", 1, "field", (err, res) => {
   expectType<Error | null | undefined>(err);
   expectType<(Buffer | null)[] | undefined>(res);
+});
+
+redis.sttl("key", "MEMBERS", 1, "member", (err, res) => {
+  expectType<Error | null | undefined>(err);
+  expectType<number[] | undefined>(res);
 });
 
 redis.hmget("key", ["foo", "bar"], (err, res) => {

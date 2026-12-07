@@ -27,6 +27,7 @@ import {
 } from "../utils";
 import applyMixin from "../utils/applyMixin";
 import Commander from "../utils/Commander";
+import type { RedisKey } from "../utils/RedisCommander";
 import {
   ClusterOptions,
   ClusterOptionsWithReplyMapping,
@@ -62,12 +63,15 @@ import HimportCoordinator, {
 
 const debug = Debug("cluster");
 
-const REJECT_OVERWRITTEN_COMMANDS = new WeakSet<Command>();
+// Keyed by the command's promise rather than the command: a pipeline retried
+// as a whole gives its commands fresh promises and rejects, which must be
+// wrapped again when they are resent on their own.
+const REJECT_OVERWRITTEN_PROMISES = new WeakSet<Promise<unknown>>();
 
 type OfflineQueueItem = {
   command: Command;
-  stream: WriteableStream;
-  node: unknown;
+  stream?: WriteableStream;
+  node?: unknown;
 };
 
 export type ClusterNode =
@@ -199,6 +203,25 @@ class Cluster<
           '". Expected "all", "master" or "slave"'
       );
     }
+    // Below this, a PING cannot reliably be answered within one interval, and
+    // event loop pauses would disconnect healthy subscribers.
+    const MIN_HEALTH_CHECK_INTERVAL_MS = 1000;
+    const healthCheckInterval =
+      this.options.shardedSubscriberHealthCheckInterval;
+    if (
+      healthCheckInterval !== null &&
+      !(
+        typeof healthCheckInterval === "number" &&
+        Number.isFinite(healthCheckInterval) &&
+        healthCheckInterval >= MIN_HEALTH_CHECK_INTERVAL_MS
+      )
+    ) {
+      throw new Error(
+        'Invalid option shardedSubscriberHealthCheckInterval "' +
+          healthCheckInterval +
+          `". Expected null or a number of at least ${MIN_HEALTH_CHECK_INTERVAL_MS}`
+      );
+    }
 
     const redisOptions = { ...(this.options.redisOptions ?? {}) };
     delete (redisOptions as Partial<RedisOptions>).himportFieldsets;
@@ -250,6 +273,9 @@ class Cluster<
       this.emit("+node", redis);
     });
     this.connectionPool.on("drain", () => {
+      if (this.status === "end") {
+        return;
+      }
       this.setStatus("close");
     });
     this.connectionPool.on("nodeError", (error, key) => {
@@ -293,6 +319,10 @@ class Cluster<
 
       if (this.status === "end") {
         this.retryAttempts = 0;
+        if (this.options.shardedSubscribers) {
+          this.subscriberGroupEmitter.removeAllListeners();
+          this.addSubscriberGroupListeners();
+        }
       }
 
       const epoch = ++this.connectionEpoch;
@@ -436,7 +466,8 @@ class Cluster<
       this.shardedSubscribers.stop();
     }
 
-    if (status === "wait") {
+    // No node is left to emit "drain" while reconnecting.
+    if (status === "wait" || (status === "reconnecting" && !reconnect)) {
       this.setStatus("close");
       this.handleCloseEvent();
     } else {
@@ -465,7 +496,7 @@ class Cluster<
       this.shardedSubscribers.stop();
     }
 
-    if (status === "wait") {
+    if (status === "wait" || status === "reconnecting") {
       const ret = asCallback(Promise.resolve<"OK">("OK"), callback);
 
       // use setImmediate to make sure "close" event
@@ -660,6 +691,11 @@ class Cluster<
         to = "master";
       }
     }
+    // A pipeline goes to one node, so its first command picks the role.
+    if (node) {
+      node.to = node.to || to;
+      to = node.to;
+    }
 
     let targetSlot = node ? node.slot : command.getSlot();
     const ttl = {};
@@ -667,8 +703,8 @@ class Cluster<
     // The connection the command was last sent on, used to detect
     // MOVED redirects that point back at the same node.
     let lastRedis: Redis | null = null;
-    if (!node && !REJECT_OVERWRITTEN_COMMANDS.has(command)) {
-      REJECT_OVERWRITTEN_COMMANDS.add(command);
+    if (!node && !REJECT_OVERWRITTEN_PROMISES.has(command.promise)) {
+      REJECT_OVERWRITTEN_PROMISES.add(command.promise);
 
       const reject = command.reject;
       command.reject = function (err) {
@@ -677,15 +713,15 @@ class Cluster<
           moved: function (slot, key) {
             debug("command %s is moved to %s", command.name, key);
             targetSlot = Number(slot);
+            const mapped = _this.natMapper(key);
+            const mappedKey = getNodeKey(mapped);
             if (_this.slots[slot]) {
-              _this.slots[slot][0] = key;
+              _this.slots[slot][0] = mappedKey;
             } else {
-              _this.slots[slot] = [key];
+              _this.slots[slot] = [mappedKey];
             }
             _this._groupsBySlot[slot] =
               _this._groupsIds[_this.slots[slot].join(";")];
-            const mapped = _this.natMapper(key);
-            const mappedKey = getNodeKey(mapped);
             if (
               lastRedis &&
               getNodeKey(lastRedis.options as RedisOptions) === mappedKey &&
@@ -725,6 +761,18 @@ class Cluster<
           },
         });
       };
+
+      const redirection = command.redirection;
+      if (redirection) {
+        // Follow the redirection the command received in a pipeline instead
+        // of sending it to the node that redirected it again. Starting from
+        // the batch's connection lets a MOVED that points back at it replace
+        // the stale connection on the first try.
+        command.redirection = undefined;
+        lastRedis = redirection.from;
+        command.reject(redirection.error);
+        return command.promise;
+      }
     }
     tryConnection();
 
@@ -839,15 +887,31 @@ class Cluster<
               redis = _this.connectionPool.getInstanceByKey(asking);
             }
           }
-          if (!redis) {
-            redis =
-              (typeof to === "function"
-                ? null
-                : _this.connectionPool.getSampleInstance(to)) ||
-              _this.connectionPool.getSampleInstance("all");
+          if (!redis && typeof to !== "function") {
+            redis = _this.connectionPool.getSampleInstance(to);
           }
+          if (!redis && to === "master" && _this.status === "ready") {
+            // A replica would run a script instead of answering MOVED, so
+            // handle this like a lost connection. handleError() only refreshes
+            // the slots when it retries.
+            if (
+              !(_this.options.retryDelayOnFailover > 0) ||
+              !(_this.options.maxRedirections > 0)
+            ) {
+              _this.refreshSlotsCache();
+            }
+            command.reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+            return;
+          }
+          if (!redis) {
+            redis = _this.connectionPool.getSampleInstance("all");
+          }
+          // Commands of a pipeline are not rejected one by one: a batch that loses
+          // a command here never flushes, and the commands that did reach a
+          // connection stay in its queue and take the replies of later commands.
           if (
             redis &&
+            !stream &&
             !_this.options.enableOfflineQueue &&
             redis.status !== "ready" &&
             redis.status !== "wait"
@@ -861,6 +925,23 @@ class Cluster<
         }
       }
       if (!redis && _this.options.enableOfflineQueue) {
+        // Redis#sendCommand keeps a running timer, so the deadline does not
+        // restart once the command reaches a node. Pipelined commands (with a
+        // stream) are left alone: Pipeline#fillResult retries them by resetting
+        // their promises, so a timed out one would still be sent later.
+        // Subscribe and unsubscribe commands, sharded or not, are left alone
+        // too: a subscriber connection still sends one that timed out in its
+        // own offline queue, after the caller was told it timed out.
+        const commandTimeout = _this.options.redisOptions?.commandTimeout;
+        if (
+          _this.options.commandTimeoutIncludesOfflineQueue &&
+          !stream &&
+          typeof commandTimeout === "number" &&
+          !Command.checkFlag("ENTER_SUBSCRIBER_MODE", command.name) &&
+          !Command.checkFlag("EXIT_SUBSCRIBER_MODE", command.name)
+        ) {
+          command.setTimeout(commandTimeout);
+        }
         _this.offlineQueue.push({
           command: command,
           stream: stream,
@@ -921,27 +1002,27 @@ class Cluster<
     return command.promise;
   }
 
-  sscanStream(key: string, options?: ScanStreamOptions) {
+  sscanStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("sscan", { key, options });
   }
 
-  sscanBufferStream(key: string, options?: ScanStreamOptions) {
+  sscanBufferStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("sscanBuffer", { key, options });
   }
 
-  hscanStream(key: string, options?: ScanStreamOptions) {
+  hscanStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("hscan", { key, options });
   }
 
-  hscanBufferStream(key: string, options?: ScanStreamOptions) {
+  hscanBufferStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("hscanBuffer", { key, options });
   }
 
-  zscanStream(key: string, options?: ScanStreamOptions) {
+  zscanStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("zscan", { key, options });
   }
 
-  zscanBufferStream(key: string, options?: ScanStreamOptions) {
+  zscanBufferStream(key: RedisKey, options?: ScanStreamOptions) {
     return this.createScanStream("zscanBuffer", { key, options });
   }
 
@@ -1026,14 +1107,17 @@ class Cluster<
       return;
     }
     const nextRound = () => {
-      this.slotsTimer = setTimeout(() => {
+      const timer = setTimeout(() => {
         debug(
           'refreshing slot caches... (triggered by "slotsRefreshInterval" option)'
         );
         this.refreshSlotsCache(() => {
-          nextRound();
+          if (this.slotsTimer === timer) {
+            nextRound();
+          }
         });
       }, this.options.slotsRefreshInterval);
+      this.slotsTimer = timer;
     };
 
     nextRound();
@@ -1042,11 +1126,11 @@ class Cluster<
   /**
    * Change cluster instance's status
    */
-  private setStatus(status: ClusterStatus): void {
+  private setStatus(status: ClusterStatus, arg?: unknown): void {
     debug("status: %s -> %s", this.status || "[empty]", status);
     this.status = status;
     process.nextTick(() => {
-      this.emit(status);
+      this.emit(status, arg);
     });
   }
 
@@ -1095,7 +1179,7 @@ class Cluster<
       );
     }
     if (typeof retryDelay === "number") {
-      this.setStatus("reconnecting");
+      this.setStatus("reconnecting", retryDelay);
       this.reconnectTimeout = setTimeout(() => {
         this.reconnectTimeout = null;
         debug("Cluster is disconnected. Retrying after %dms", retryDelay);
@@ -1130,6 +1214,20 @@ class Cluster<
       this.resetOfflineQueue();
       let item: OfflineQueueItem;
       while ((item = offlineQueue.shift())) {
+        // A command that timed out while queued has already been rejected,
+        // so it must not be sent anymore. Pipelined commands get no timer
+        // while queued and are always sent: dropping one would keep the rest
+        // of its batch from being written while their replies are expected.
+        // Without a commandTimeout no deadline is armed here, so replay stays
+        // as it is with the option off.
+        if (
+          this.options.commandTimeoutIncludesOfflineQueue &&
+          typeof this.options.redisOptions?.commandTimeout === "number" &&
+          !item.stream &&
+          item.command.isSettled
+        ) {
+          continue;
+        }
         this.sendCommand(item.command, item.stream, item.node);
       }
     }
@@ -1168,8 +1266,10 @@ class Cluster<
       enableOfflineQueue: true,
       enableReadyCheck: false,
       retryStrategy: null,
+      maintNotifications: "disabled",
       protocol: 2,
       replyMapping: "legacy",
+      stringNumbers: false,
       connectionName: getConnectionName(
         "refresher",
         this.options.redisOptions && this.options.redisOptions.connectionName
@@ -1410,7 +1510,7 @@ class Cluster<
 
   private createScanStream(
     command: string,
-    { key, options = {} }: { key?: string; options?: ScanStreamOptions }
+    { key, options = {} }: { key?: RedisKey; options?: ScanStreamOptions }
   ) {
     return new ScanStream({
       objectMode: true,
@@ -1429,6 +1529,10 @@ class Cluster<
       this.options
     );
 
+    this.addSubscriberGroupListeners();
+  }
+
+  private addSubscriberGroupListeners() {
     // Error handler used only for sharded-subscriber-triggered slots cache refreshes.
     // Normal (non-subscriber) connections are created with lazyConnect: true and can
     // become zombied. For sharded subscribers, a ClusterAllFailedError means
@@ -1442,20 +1546,39 @@ class Cluster<
 
     this.subscriberGroupEmitter.on("-node", (redis, nodeKey) => {
       this.emit("-node", redis, nodeKey);
+    });
 
+    this.subscriberGroupEmitter.on("subscriberLost", () => {
       this.refreshSlotsCache(refreshSlotsCacheCallback);
     });
 
+    // One refresh repairs every failed subscriber, so failures while a retry
+    // is pending join it instead of starting retry chains of their own.
+    let connectFailedRetry: NodeJS.Timeout | null = null;
     this.subscriberGroupEmitter.on(
       "subscriberConnectFailed",
       ({ delay, error }) => {
-        this.emit("error", error);
+        Redis.prototype.silentEmit.call(this, "error", error);
 
-        setTimeout(() => {
+        if (connectFailedRetry) {
+          return;
+        }
+        connectFailedRetry = setTimeout(() => {
+          connectFailedRetry = null;
           this.refreshSlotsCache(refreshSlotsCacheCallback);
         }, delay);
       }
     );
+
+    this.subscriberGroupEmitter.on("resubscribeRetry", () => {
+      this.refreshSlotsCache(refreshSlotsCacheCallback);
+    });
+
+    // Same as autoResubscribe on a standalone client: a resubscribe that
+    // cannot succeed is reported through the "error" event.
+    this.subscriberGroupEmitter.on("resubscribeError", (error) => {
+      Redis.prototype.silentEmit.call(this, "error", error);
+    });
 
     this.subscriberGroupEmitter.on("moved", () => {
       this.refreshSlotsCache(refreshSlotsCacheCallback);
