@@ -163,7 +163,6 @@ export default class ClusterSubscriber {
       username: options.username,
       password: options.password,
       connectTimeout: options.connectTimeout,
-      commandTimeout: options.commandTimeout,
       socketTimeout: options.socketTimeout,
       keepAlive: options.keepAlive,
       noDelay: options.noDelay,
