@@ -406,7 +406,11 @@ export default class SentinelConnector extends AbstractConnector {
       this.failoverDetector.cleanup();
     }
 
-    const failoverDetector = new FailoverDetector(this, sentinels);
+    const failoverDetector = new FailoverDetector(
+      this,
+      sentinels,
+      this.options.name
+    );
     this.failoverDetector = failoverDetector;
     const stream = this.stream;
     const emitter = this.emitter;

@@ -10,12 +10,18 @@ export class FailoverDetector {
   private connector: SentinelConnector;
   private sentinels: Sentinel[];
   private isDisconnected = false;
+  private masterName: string;
   private isCleanedUp = false;
 
   // sentinels can't be used for regular commands after this
-  constructor(connector: SentinelConnector, sentinels: Sentinel[]) {
+  constructor(
+    connector: SentinelConnector,
+    sentinels: Sentinel[],
+    masterName: string
+  ) {
     this.connector = connector;
     this.sentinels = sentinels;
+    this.masterName = masterName;
   }
 
   cleanup() {
@@ -47,8 +53,12 @@ export class FailoverDetector {
 
       promises.push(promise);
 
-      sentinel.client.on("message", (channel: string) => {
-        if (!this.isDisconnected && channel === CHANNEL_NAME) {
+      sentinel.client.on("message", (channel: string, message: string) => {
+        if (
+          !this.isDisconnected &&
+          channel === CHANNEL_NAME &&
+          message.split(" ", 1)[0] === this.masterName
+        ) {
           this.disconnect();
         }
       });
