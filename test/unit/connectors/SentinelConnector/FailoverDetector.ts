@@ -78,4 +78,40 @@ describe("FailoverDetector", () => {
       subscribe.restore();
     }
   });
+
+  it("should match a master name that contains spaces", async () => {
+    const address = { host: "127.0.0.1", port: 27379 };
+    const client = new Redis({ lazyConnect: true });
+    const connector = new SentinelConnector({
+      sentinels: [address],
+      name: "my master",
+    });
+    const detector = new FailoverDetector(
+      connector,
+      [{ address, client }],
+      "my master"
+    );
+    const subscribe = sinon.stub(client, "subscribe").resolves(1);
+    const close = sinon.stub(connector, "disconnect");
+
+    try {
+      await detector.subscribe();
+      client.emit(
+        "message",
+        "+switch-master",
+        "my 127.0.0.1 6379 127.0.0.2 6379"
+      );
+      expect(close.called).to.equal(false);
+      client.emit(
+        "message",
+        "+switch-master",
+        "my master 127.0.0.1 6379 127.0.0.2 6379"
+      );
+      expect(close.calledOnce).to.equal(true);
+    } finally {
+      detector.cleanup();
+      close.restore();
+      subscribe.restore();
+    }
+  });
 });

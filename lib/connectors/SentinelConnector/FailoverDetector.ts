@@ -57,7 +57,9 @@ export class FailoverDetector {
         if (
           !this.isDisconnected &&
           channel === CHANNEL_NAME &&
-          message.split(" ", 1)[0] === this.masterName
+          // "<master-name> <old-ip> <old-port> <new-ip> <new-port>", and a
+          // master name may contain spaces
+          message.split(" ").slice(0, -4).join(" ") === this.masterName
         ) {
           this.disconnect();
         }
