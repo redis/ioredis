@@ -3,6 +3,7 @@ import { Cluster } from "../../../lib";
 import Command from "../../../lib/Command";
 import { WriteableStream } from "../../../lib/types";
 import * as sinon from "sinon";
+import * as calculateSlot from "../../../lib/utils/calculateSlot";
 import { expect } from "chai";
 
 describe("cluster", () => {
@@ -88,6 +89,39 @@ describe("cluster", () => {
         command.resolve(Buffer.from("value"));
         getNodes.restore();
       }
+    });
+
+    it("updates only the moved slot on a MOVED redirection", async () => {
+      const cluster = new Cluster([]);
+      cluster.status = "ready";
+      // One array shared by every slot of a range, as refreshSlotsCache
+      // builds it.
+      const range = ["127.0.0.1:30001"];
+      for (let slot = 0; slot < 16384; slot++) {
+        cluster.slots[slot] = range;
+      }
+      const slot = calculateSlot("foo");
+      const fakeRedis = (respond: (command: Command) => void) => ({
+        options: {},
+        status: "ready",
+        sendCommand: respond,
+      });
+      const instances = {
+        "127.0.0.1:30001": fakeRedis((command) =>
+          command.reject(new Error(`MOVED ${slot} 127.0.0.1:30002`))
+        ),
+        "127.0.0.1:30002": fakeRedis((command) =>
+          command.resolve(Buffer.from("bar"))
+        ),
+      };
+      const pool = cluster["connectionPool"];
+      sinon.stub(pool, "getInstanceByKey").callsFake((key) => instances[key]);
+      sinon.stub(pool, "findOrCreate");
+      sinon.stub(cluster, "refreshSlotsCache");
+
+      expect(await cluster.get("foo")).to.eql("bar");
+      expect(cluster.slots[slot]).to.eql(["127.0.0.1:30002"]);
+      expect(cluster.slots[slot - 1]).to.eql(["127.0.0.1:30001"]);
     });
   });
 
