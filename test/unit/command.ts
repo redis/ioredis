@@ -655,6 +655,37 @@ describe("Command", () => {
         ]);
         expect(command.extractBlockingTimeout()).to.equal(2000);
       });
+
+      it("ignores a group or consumer named block", () => {
+        const groupNamedBlock = new Command("xreadgroup", [
+          "GROUP",
+          "block",
+          "100",
+          "BLOCK",
+          60000,
+          "STREAMS",
+          "s",
+          ">",
+        ]);
+        expect(groupNamedBlock.extractBlockingTimeout()).to.equal(60000);
+
+        const consumerNamedBlock = new Command("xreadgroup", [
+          "GROUP",
+          "g",
+          "block",
+          "BLOCK",
+          60000,
+          "STREAMS",
+          "s",
+          ">",
+        ]);
+        expect(consumerNamedBlock.extractBlockingTimeout()).to.equal(60000);
+      });
+
+      it("ignores a stream named block after STREAMS", () => {
+        const command = new Command("xread", ["STREAMS", "block", "12345"]);
+        expect(command.extractBlockingTimeout()).to.be.null;
+      });
     });
   });
 

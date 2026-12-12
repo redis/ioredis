@@ -73,21 +73,36 @@ export const parseSecondsArgument = (
 export const parseBlockOption = (
   args: CommandParameter[]
 ): number | null | undefined => {
-  for (let i = 0; i < args.length; i++) {
-    const token = parseStringArgument(args[i]);
-    if (token && token.toLowerCase() === "block") {
+  let blockDuration: number | null = null;
+
+  // Only the option section before STREAMS can hold BLOCK. Scanning the
+  // whole argument list mistakes a group, consumer, or stream named
+  // "block" for the option, so walk the options the way Redis parses
+  // them: GROUP takes a group and a consumer, COUNT and BLOCK take a
+  // value, and NOACK stands alone.
+  for (let i = 0; i < args.length; ) {
+    const token = parseStringArgument(args[i])?.toLowerCase();
+
+    if (token === "streams") {
+      break;
+    }
+
+    if (token === "group") {
+      i += 3;
+    } else if (token === "count") {
+      i += 2;
+    } else if (token === "block") {
       const duration = parseNumberArgument(args[i + 1]);
       if (duration === undefined) {
         return undefined;
       }
 
-      if (duration <= 0) {
-        return 0;
-      }
-
-      return duration;
+      blockDuration = duration <= 0 ? 0 : duration;
+      i += 2;
+    } else {
+      i += 1;
     }
   }
 
-  return null;
+  return blockDuration;
 };
