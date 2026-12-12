@@ -715,9 +715,9 @@ class Cluster<
             targetSlot = Number(slot);
             const mapped = _this.natMapper(key);
             const mappedKey = getNodeKey(mapped);
-            if (_this.slots[slot]) {
-              _this.slots[slot][0] = mappedKey;
-            } else {
+            // The array is shared by every slot of its range, so replace it
+            // rather than writing into it.
+            if (!_this.slots[slot] || _this.slots[slot][0] !== mappedKey) {
               _this.slots[slot] = [mappedKey];
             }
             _this._groupsBySlot[slot] =
