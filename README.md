@@ -848,23 +848,20 @@ const stream = redis.hscanStream("myhash", {
 You can learn more from the [Redis documentation](http://redis.io/commands/scan).
 
 **Useful Tips**
-It's pretty common that doing an async task in the `data` handler. We'd like the scanning process to be paused until the async task to be finished. `Stream#pause()` and `Stream#resume()` do the trick. For example if we want to migrate data in Redis to MySQL:
+
+When migrating keys to MySQL, wait for each batch to finish before processing the next one.
+The stream's `end` event only means that all batches have been read, not that asynchronous
+work in a `data` handler has finished. Use `for await...of` to wait for the final batch too:
 
 ```javascript
-const stream = redis.scanStream();
-stream.on("data", (resultKeys) => {
-  // Pause the stream from scanning more keys until we've migrated the current keys.
-  stream.pause();
-
-  Promise.all(resultKeys.map(migrateKeyToMySQL)).then(() => {
-    // Resume the stream here.
-    stream.resume();
-  });
-});
-
-stream.on("end", () => {
+async function migrateKeys() {
+  for await (const resultKeys of redis.scanStream()) {
+    await Promise.all(resultKeys.map(migrateKeyToMySQL));
+  }
   console.log("done migration");
-});
+}
+
+migrateKeys().catch(console.error);
 ```
 
 ## Auto-reconnect
