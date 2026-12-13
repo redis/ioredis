@@ -1030,6 +1030,30 @@ class Cluster<
    * @ignore
    */
   handleError(error: Error, ttl: { value?: any }, handlers) {
+    const errv = error.message.split(" ");
+    const slot = Number(errv[1]);
+    // Reject redirects whose slot is not a valid integer in the cluster
+    // range. The moved handlers use the slot to index the `slots` array;
+    // a crafted token such as "__proto__" would otherwise resolve to
+    // Array.prototype and pollute it globally. See
+    // https://hackerone.com/reports/3761875
+    const moved =
+      errv[0] === "MOVED" &&
+      Number.isInteger(slot) &&
+      slot >= 0 &&
+      slot < 16384;
+    const retry =
+      moved ||
+      errv[0] === "ASK" ||
+      errv[0] === "TRYAGAIN" ||
+      (errv[0] === "CLUSTERDOWN" && this.options.retryDelayOnClusterDown > 0) ||
+      (error.message === CONNECTION_CLOSED_ERROR_MSG &&
+        this.options.retryDelayOnFailover > 0 &&
+        this.status === "ready");
+    if (!retry) {
+      handlers.defaults();
+      return;
+    }
     if (typeof ttl.value === "undefined") {
       ttl.value = this.options.maxRedirections;
     } else {
@@ -1041,18 +1065,7 @@ class Cluster<
       );
       return;
     }
-    const errv = error.message.split(" ");
-    if (errv[0] === "MOVED") {
-      const slot = Number(errv[1]);
-      // Reject redirects whose slot is not a valid integer in the cluster
-      // range. The moved handlers use the slot to index the `slots` array;
-      // a crafted token such as "__proto__" would otherwise resolve to
-      // Array.prototype and pollute it globally. See
-      // https://hackerone.com/reports/3761875
-      if (!Number.isInteger(slot) || slot < 0 || slot >= 16384) {
-        handlers.defaults();
-        return;
-      }
+    if (moved) {
       const timeout = this.options.retryDelayOnMoved;
       if (timeout && typeof timeout === "number") {
         this.delayQueue.push(
@@ -1069,25 +1082,16 @@ class Cluster<
       this.delayQueue.push("tryagain", handlers.tryagain, {
         timeout: this.options.retryDelayOnTryAgain,
       });
-    } else if (
-      errv[0] === "CLUSTERDOWN" &&
-      this.options.retryDelayOnClusterDown > 0
-    ) {
+    } else if (errv[0] === "CLUSTERDOWN") {
       this.delayQueue.push("clusterdown", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnClusterDown,
         callback: this.refreshSlotsCache.bind(this),
       });
-    } else if (
-      error.message === CONNECTION_CLOSED_ERROR_MSG &&
-      this.options.retryDelayOnFailover > 0 &&
-      this.status === "ready"
-    ) {
+    } else {
       this.delayQueue.push("failover", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnFailover,
         callback: this.refreshSlotsCache.bind(this),
       });
-    } else {
-      handlers.defaults();
     }
   }
 
