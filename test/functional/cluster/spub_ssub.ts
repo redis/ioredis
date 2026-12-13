@@ -751,6 +751,48 @@ describe("cluster: sharded resubscribe retry", () => {
   });
 });
 
+describe("cluster: sharded resubscribe with keyPrefix", () => {
+  for (const [name, options] of [
+    ["keyPrefix", { keyPrefix: "app:" }],
+    ["redisOptions.keyPrefix", { redisOptions: { keyPrefix: "app:" } }],
+  ] as const) {
+    it(`does not apply ${name} a second time`, async () => {
+      const ssubscribed: string[] = [];
+      const server = new MockServer(30001, (argv) => {
+        if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+          return [[0, 16383, ["127.0.0.1", 30001]]];
+        }
+        if (argv[0] === "ssubscribe") {
+          ssubscribed.push(argv[1]);
+          return pubSubReply(3, "ssubscribe", argv[1]);
+        }
+      });
+      const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+        shardedSubscribers: true,
+        slotsRefreshInterval: 0,
+        ...options,
+      });
+
+      try {
+        await cluster.ssubscribe("foo");
+        expect(ssubscribed, "the first subscription").to.eql(["app:foo"]);
+        server
+          .getAllClients()
+          .filter(isSubscriberSocket)
+          .forEach((socket) => socket.destroy());
+
+        await waitFor(() => ssubscribed.length === 2);
+        expect(ssubscribed, "the replay on the replacement").to.eql([
+          "app:foo",
+          "app:foo",
+        ]);
+      } finally {
+        cluster.disconnect();
+      }
+    });
+  }
+});
+
 describe("cluster: sharded subscriber health check", () => {
   // The smallest interval the health check accepts.
   const INTERVAL = 1000;

@@ -507,8 +507,14 @@ export function readyHandler(self, flushOfflineQueue: () => void) {
         if (ssubscribeChannels.length) {
           debug("ssubscribe %s", ssubscribeChannels.length);
           for (const channel of ssubscribeChannels) {
+            // Shard channels count as keys, so `keyPrefix` was applied when
+            // they were first subscribed and the tracked names carry it.
+            // Send them as they are: `self.ssubscribe()` would prefix them a
+            // second time.
             self
-              .ssubscribe(channel)
+              .sendCommand(
+                new Command("ssubscribe", [channel], { replyEncoding: "utf8" })
+              )
               .catch((err) => self.silentEmit("error", err));
           }
         }

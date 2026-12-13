@@ -72,6 +72,10 @@ export default class ShardedSubscriber {
           // Maintenance notifications are currently only supported on
           // standalone clients.
           maintNotifications: "disabled" as const,
+          // The Cluster applies `keyPrefix` before a command gets here, and
+          // the channels to restore after a reconnect are tracked with it, so
+          // this connection must not prefix them again.
+          keyPrefix: "",
         },
         options,
         redisOptions,
