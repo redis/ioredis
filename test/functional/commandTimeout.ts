@@ -178,4 +178,31 @@ describe("commandTimeout", () => {
 
     await server.disconnectPromise();
   });
+
+  it("ignores a close event from a stream superseded by an immediate reconnect", async () => {
+    const server = new MockServer(30024);
+    const redis = new Redis({
+      port: 30024,
+      commandTimeout: 5000,
+      retryStrategy: () => 10000,
+      maxRetriesPerRequest: null,
+    });
+    await redis.set("foo", "bar");
+
+    // Destroy the live stream and disconnect in the same tick. The old
+    // stream's close event is still queued when the immediate reconnect
+    // below starts a newer connection attempt; that stale close event must
+    // be ignored, otherwise it would run the retry path over the live
+    // attempt and tear the fresh connection down.
+    redis.stream!.destroy();
+    redis.disconnect();
+    const reconnected = redis.connect();
+
+    await reconnected;
+    expect(redis.status).to.eql("ready");
+    expect(await redis.set("foo", "baz")).to.eql("OK");
+
+    redis.disconnect();
+    await server.disconnectPromise();
+  });
 });
