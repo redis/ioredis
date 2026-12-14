@@ -630,22 +630,32 @@ const monitorEscapes: Record<string, string> = {
 function parseMonitorArgs(input: string): string[] {
   if (!input.includes("\\")) return input.slice(1, -1).split('" "');
 
-  // A quoted space inside an argument must not be mistaken for a separator.
-  const tokens = input.match(/"(?:\\.|[^"\\])*"/g);
-  if (!tokens || tokens.join(" ") !== input) {
+  // Scan iteratively so large escaped arguments don't exhaust the regexp stack.
+  const tokens: string[] = [];
+  let start = 0;
+  while (input[start] === '"') {
+    let end = start + 1;
+    while (end < input.length && input[end] !== '"') {
+      end += input[end] === "\\" ? 2 : 1;
+    }
+    if (end >= input.length) break;
+    tokens.push(input.slice(start + 1, end));
+    start = end + 1;
+    if (!input.startsWith(' "', start)) break;
+    start++;
+  }
+  if (start !== input.length) {
     return input
       .slice(1, -1)
       .split('" "')
       .map((arg) => arg.replace(/\\"/g, '"'));
   }
   return tokens.map((token) =>
-    token
-      .slice(1, -1)
-      .replace(/(?:\\x[\da-fA-F]{2})+|\\([\\"nrtab])/g, (escaped, key) =>
-        // Decode consecutive hex bytes together so UTF-8 characters stay intact.
-        key
-          ? monitorEscapes[key]
-          : Buffer.from(escaped.replace(/\\x/g, ""), "hex").toString()
-      )
+    token.replace(/(?:\\x[\da-fA-F]{2})+|\\([\\"nrtab])/g, (escaped, key) =>
+      // Decode consecutive hex bytes together so UTF-8 characters stay intact.
+      key
+        ? monitorEscapes[key]
+        : Buffer.from(escaped.replace(/\\x/g, ""), "hex").toString()
+    )
   );
 }

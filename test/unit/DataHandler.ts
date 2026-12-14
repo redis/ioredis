@@ -441,6 +441,18 @@ describe("DataHandler", () => {
     expect(options).to.deep.equal({ offlineQueue: false });
   });
 
+  it("parses large MONITOR arguments containing an escape", () => {
+    const setup = setupDataHandler();
+    setup.redis.status = "monitoring";
+    const value = "a".repeat(8 * 1024 * 1024);
+    let args: string[] = [];
+    setup.redis.on("monitor", (_: string, parsed: string[]) => {
+      args = parsed;
+    });
+    setup.write('+123.456 [0 127.0.0.1:1234] "set" "k" "' + value + '\\n"\r\n');
+    expect(args[2]).to.equal(value + "\n");
+  });
+
   it("decodes escaped MONITOR arguments", () => {
     const setup = setupDataHandler();
     setup.redis.status = "monitoring";
