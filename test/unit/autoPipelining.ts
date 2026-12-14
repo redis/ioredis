@@ -58,6 +58,29 @@ describe("autoPipelining", function () {
     expectGetFirstValueIs([createArguments("")], "");
   });
 
+  it("should preserve the command name and buffer reply for callBuffer", async () => {
+    new MockServer(30000, ([command, value]) => {
+      if (command === "echo") {
+        return value;
+      }
+    });
+    const redis = new Redis(30000, {
+      enableAutoPipelining: true,
+      enableReadyCheck: false,
+    });
+
+    try {
+      const replies = Promise.all([
+        redis.call("echo", "text"),
+        redis.callBuffer("echo", "binary"),
+      ]);
+      expect(redis.autoPipelineQueueSize).to.equal(2);
+      expect(await replies).to.eql(["text", Buffer.from("binary")]);
+    } finally {
+      redis.disconnect();
+    }
+  });
+
   it("should not misalign replies after a synchronous enqueue failure", async () => {
     const received: string[] = [];
     new MockServer(30000, (argv) => {
