@@ -1,3 +1,27 @@
+# [6.2.0](https://github.com/redis/ioredis/compare/v6.1.1...v6.2.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **cluster:** apply natMap to the node key on MOVED/ASK redirections ([#2342](https://github.com/redis/ioredis/issues/2342)) ([9f9b937](https://github.com/redis/ioredis/commit/9f9b93779d20fc49e02cb6fc2c6287a31138e1c9))
+* **cluster:** prevent duplicate drain events when multiple removed nodes end ([#2323](https://github.com/redis/ioredis/issues/2323)) ([5b4aec5](https://github.com/redis/ioredis/commit/5b4aec52ee7199683d6baabbee6433df7b02a157))
+* do not apply keyPrefix twice when re-subscribing to shard channels ([#2350](https://github.com/redis/ioredis/issues/2350)) ([de09b6e](https://github.com/redis/ioredis/commit/de09b6ed0d3d976b90c40ca3ccedf7522cf6a5f8))
+* enter monitoring mode before decoding the rest of the MONITOR reply chunk ([#2331](https://github.com/redis/ioredis/issues/2331)) ([19ecd48](https://github.com/redis/ioredis/commit/19ecd48f400af04d8bc78cfab304a2160edc4670)), closes [#2329](https://github.com/redis/ioredis/issues/2329)
+* inherit socket options for cluster subscribers ([#2336](https://github.com/redis/ioredis/issues/2336)) ([71af21c](https://github.com/redis/ioredis/commit/71af21c8ba207bb740604ee901793c70ebb3e131))
+* preserve the command name for auto-pipelined callBuffer calls ([#2354](https://github.com/redis/ioredis/issues/2354)) ([def0327](https://github.com/redis/ioredis/commit/def0327c9f1f4a31fc089ccc76999449810bda96))
+* **sentinel:** only disconnect on a failover of our own master ([#2344](https://github.com/redis/ioredis/issues/2344)) ([246d086](https://github.com/redis/ioredis/commit/246d0864fa45bb2de16d1e6809b671815a9dff04))
+
+
+### Features
+
+* add slave-master Sentinel role with master fallback ([#2221](https://github.com/redis/ioredis/issues/2221)) ([5225e55](https://github.com/redis/ioredis/commit/5225e55742a091ac1325ad8916cc18cc360bc48d))
+* **cluster:** add commandTimeoutIncludesOfflineQueue option ([#2239](https://github.com/redis/ioredis/issues/2239)) ([c11f3c7](https://github.com/redis/ioredis/commit/c11f3c7589c3c0af6cae2abd035a581c67c42aec)), closes [#1604](https://github.com/redis/ioredis/issues/1604)
+
+
+### Performance Improvements
+
+* compile to ES2022 so the RESP decoder uses native private fields ([#2332](https://github.com/redis/ioredis/issues/2332)) ([b12dc6d](https://github.com/redis/ioredis/commit/b12dc6ddef3d7df8107658a653dfbcf030fd5557)), closes [#private](https://github.com/redis/ioredis/issues/private)
+
 ## [6.1.1](https://github.com/redis/ioredis/compare/v6.1.0...v6.1.1) (2026-12-02)
 
 
