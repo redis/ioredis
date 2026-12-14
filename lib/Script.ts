@@ -10,7 +10,7 @@ export default class Script {
     private lua: string,
     private numberOfKeys: number | null = null,
     private keyPrefix: string = "",
-    private readOnly: boolean = false
+    readonly readOnly: boolean = false
   ) {
     this.sha = createHash("sha1").update(lua).digest("hex");
 

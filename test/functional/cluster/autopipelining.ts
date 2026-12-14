@@ -110,6 +110,13 @@ describe("autoPipelining for cluster", () => {
         return "bar1";
       }
 
+      if (
+        (argv[0] === "evalsha" || argv[0] === "eval") &&
+        argv.includes("write-script")
+      ) {
+        return "written-on-master";
+      }
+
       if (argv[0] === "evalsha" || argv[0] === "eval") {
         return argv.slice(argv.length - 4);
       }
@@ -124,6 +131,14 @@ describe("autoPipelining for cluster", () => {
       }
       if (argv[0] === "readonly") {
         return "OK";
+      }
+      if (argv[0] === "evalsha" || argv[0] === "eval") {
+        if (argv.includes("write-script")) {
+          return new Error(
+            "READONLY You can't write against a read only replica."
+          );
+        }
+        return "from-replica";
       }
       if (argv[0] === "get" && argv[1] === "replica_read") {
         return "from-replica";
@@ -850,6 +865,37 @@ describe("autoPipelining for cluster", () => {
 
     expect(setResult).to.eql("OK");
     expect(getResult).to.eql("from-replica");
+
+    cluster.disconnect();
+  });
+
+  it("should split a read-only script from a write script with scaleReads", async () => {
+    const cluster = new Cluster(hosts, {
+      enableAutoPipelining: true,
+      scaleReads: "slave",
+    });
+    await new Promise((resolve) => cluster.once("connect", resolve));
+
+    cluster.defineCommand("roScript", {
+      numberOfKeys: 1,
+      lua: "return redis.call('get', KEYS[1])",
+      readOnly: true,
+    });
+    cluster.defineCommand("wrScript", {
+      numberOfKeys: 1,
+      lua: "return redis.call('set', KEYS[1], ARGV[1])",
+    });
+
+    // The read-only script routes its auto pipeline to a replica. A write
+    // script batched with it must still go to the master; a replica rejects
+    // it with READONLY.
+    const [readResult, writeResult] = await Promise.all([
+      cluster.roScript("foo1", "arg"),
+      cluster.wrScript("foo1", "write-script"),
+    ]);
+
+    expect(readResult).to.eql("from-replica");
+    expect(writeResult).to.eql("written-on-master");
 
     cluster.disconnect();
   });
