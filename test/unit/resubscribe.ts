@@ -170,5 +170,39 @@ PROTOCOLS.forEach((protocol, index) => {
         NOPERM_SELECT
       );
     });
+
+    it("restores a shard channel without applying keyPrefix a second time", async () => {
+      // SSUBSCRIBE takes its channels as keys, so `keyPrefix` applies to them.
+      const ssubscribed: string[] = [];
+      const server = new MockServer(basePort + 4, (argv) => {
+        const name = String(argv[0]).toLowerCase();
+        if (name === "info") {
+          return "# Server\r\nredis_version:7.0.0\r\n";
+        }
+        if (name === "ssubscribe") {
+          ssubscribed.push(String(argv[1]));
+          return pubSubReply(protocol, name, String(argv[1]), 1);
+        }
+        return "OK";
+      });
+      const redis = new Redis({
+        port: basePort + 4,
+        protocol,
+        keyPrefix: "app:",
+        lazyConnect: true,
+        retryStrategy: () => 40,
+      });
+      await redis.connect();
+      await redis.ssubscribe("news");
+      expect(ssubscribed, "the first subscription").to.eql(["app:news"]);
+
+      const errors = await reconnectAndCollect(redis, server);
+
+      expect(errors).to.eql([]);
+      expect(ssubscribed, "the replay after reconnecting").to.eql([
+        "app:news",
+        "app:news",
+      ]);
+    });
   });
 });

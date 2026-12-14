@@ -157,23 +157,25 @@ describe("spub/ssub", function () {
     await subscriber.ssubscribe("shard2");
     await subscriber.ssubscribe("shard3");
 
-    const stub = sinon.stub(Redis.prototype, "ssubscribe").resolves();
+    const sendCommand = sinon.spy(Redis.prototype, "sendCommand");
 
     subscriber.disconnect(true);
 
     // Auto-resubscribe iterates channels synchronously before "ready" emits
     // (see lib/redis/event_handler.ts), so by the time we observe "ready",
-    // all ssubscribe calls are already recorded on the stub. No wait needed.
+    // all ssubscribe commands are already recorded on the spy. No wait needed.
     await new Promise<void>((resolve) => {
       subscriber.once("ready", resolve);
     });
 
-    expect(stub.callCount).to.equal(3);
-    expect(stub.getCall(0).args).to.deep.equal(["shard1"]);
-    expect(stub.getCall(1).args).to.deep.equal(["shard2"]);
-    expect(stub.getCall(2).args).to.deep.equal(["shard3"]);
+    const resubscribed = sendCommand
+      .getCalls()
+      .map((call) => call.args[0])
+      .filter((command) => command.name === "ssubscribe")
+      .map((command) => command.args);
+    expect(resubscribed).to.deep.equal([["shard1"], ["shard2"], ["shard3"]]);
 
-    stub.restore();
+    sendCommand.restore();
     subscriber.disconnect();
   });
 });
