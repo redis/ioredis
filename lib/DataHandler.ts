@@ -459,10 +459,7 @@ export default class DataHandler {
     const len = replyStr.indexOf(" ");
     const timestamp = replyStr.slice(0, len);
     const argIndex = replyStr.indexOf('"');
-    const args = replyStr
-      .slice(argIndex + 1, -1)
-      .split('" "')
-      .map((elem) => elem.replace(/\\"/g, '"'));
+    const args = parseMonitorArgs(replyStr.slice(argIndex));
     const dbAndSource = replyStr.slice(len + 2, argIndex - 2).split(" ");
     this.redis.emit("monitor", timestamp, args, dbAndSource[1], dbAndSource[0]);
     return true;
@@ -618,4 +615,37 @@ function fillUnsubCommand(
   }
   remainingRepliesMap.set(command, remainingReplies);
   return false;
+}
+
+const monitorEscapes: Record<string, string> = {
+  "\\": "\\",
+  '"': '"',
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  a: "\x07",
+  b: "\b",
+};
+
+function parseMonitorArgs(input: string): string[] {
+  if (!input.includes("\\")) return input.slice(1, -1).split('" "');
+
+  // A quoted space inside an argument must not be mistaken for a separator.
+  const tokens = input.match(/"(?:\\.|[^"\\])*"/g);
+  if (!tokens || tokens.join(" ") !== input) {
+    return input
+      .slice(1, -1)
+      .split('" "')
+      .map((arg) => arg.replace(/\\"/g, '"'));
+  }
+  return tokens.map((token) =>
+    token
+      .slice(1, -1)
+      .replace(/(?:\\x[\da-fA-F]{2})+|\\([\\"nrtab])/g, (escaped, key) =>
+        // Decode consecutive hex bytes together so UTF-8 characters stay intact.
+        key
+          ? monitorEscapes[key]
+          : Buffer.from(escaped.replace(/\\x/g, ""), "hex").toString()
+      )
+  );
 }

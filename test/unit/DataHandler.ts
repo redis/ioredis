@@ -441,6 +441,24 @@ describe("DataHandler", () => {
     expect(options).to.deep.equal({ offlineQueue: false });
   });
 
+  it("decodes escaped MONITOR arguments", () => {
+    const setup = setupDataHandler();
+    setup.redis.status = "monitoring";
+    const events: unknown[][] = [];
+    setup.redis.on("monitor", (...args: unknown[]) => events.push(args));
+    setup.write(
+      '+123.456 [2 127.0.0.1:1234] "mset" "q\\" " "caf\\xc3\\xa9\\\\line\\nend" "" "\\\\x41"\r\n'
+    );
+    expect(events).to.deep.equal([
+      [
+        "123.456",
+        ["mset", 'q" ', "café\\line\nend", "", "\\x41"],
+        "127.0.0.1:1234",
+        "2",
+      ],
+    ]);
+  });
+
   it("treats MONITOR lines in the same chunk as the MONITOR reply as monitor data | https://github.com/redis/ioredis/issues/2329", async () => {
     const setup = setupDataHandler();
     setup.redis.mode = "monitor";
