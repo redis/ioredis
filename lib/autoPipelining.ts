@@ -225,7 +225,7 @@ export function executeWithAutoPipelining(
 
   // Create the promise which will execute the command in the pipeline.
   const autoPipelinePromise = new Promise(function (resolve, reject) {
-    if (functionName === "call") {
+    if (functionName === "call" || functionName === "callBuffer") {
       args.unshift(commandName);
     }
 
