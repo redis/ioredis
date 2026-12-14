@@ -229,12 +229,13 @@ export interface CommonRedisOptions extends CommanderOptions {
   monitor?: boolean | undefined;
 
   /**
-   * The commands that don't get a reply due to the connection to the server is lost are
-   * put into a queue and will be resent on reconnect (if allowed by the `retryStrategy` option).
-   * This option is used to configure how many reconnection attempts should be allowed before
-   * the queue is flushed with a `MaxRetriesPerRequestError` error.
-   * Set this options to `null` instead of a number to let commands wait forever
-   * until the connection is alive again.
+   * Number of retries allowed before rejecting queued commands with
+   * `MaxRetriesPerRequestError`. The client flushes the queue when it schedules
+   * a retry whose number is a multiple of `maxRetriesPerRequest + 1`. All queued
+   * commands share the counter, which resets when the connection becomes ready.
+   *
+   * Set to `null` to disable this limit. Use `retryStrategy` to control when
+   * the client stops reconnecting.
    *
    * @default 20
    */

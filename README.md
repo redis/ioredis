@@ -897,7 +897,14 @@ This behavior can be disabled by setting the `autoResubscribe` option to `false`
 And if the previous connection has some unfulfilled commands (most likely blocking commands such as `brpop` and `blpop`),
 the client will resend them when reconnected. This behavior can be disabled by setting the `autoResendUnfulfilledCommands` option to `false`.
 
-By default, all pending commands will be flushed with an error every 20 retry attempts. That makes sure commands won't wait forever when the connection is down. You can change this behavior by setting `maxRetriesPerRequest`:
+By default, ioredis allows 20 retries before rejecting queued commands with
+`MaxRetriesPerRequestError`. This limit applies to the whole queue. A command
+added during an outage can therefore get fewer retries. The client keeps
+reconnecting as long as `retryStrategy` returns a number.
+
+For example, with `maxRetriesPerRequest: 1`, if the initial connection and
+the first retry both fail, ioredis rejects the queued commands before the
+second retry.
 
 ```javascript
 const redis = new Redis({
@@ -905,7 +912,9 @@ const redis = new Redis({
 });
 ```
 
-Set maxRetriesPerRequest to `null` to disable this behavior, and every command will wait forever until the connection is alive again (which is the default behavior before ioredis v4).
+Set `maxRetriesPerRequest` to `null` to disable this limit (the default before
+ioredis v4). Commands can still time out if you set `commandTimeout` or fail
+if the client stops reconnecting.
 
 ### Blocking Command Timeout
 
