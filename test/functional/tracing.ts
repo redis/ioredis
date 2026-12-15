@@ -547,6 +547,39 @@ describeOrSkip("tracing", function () {
       ]);
     });
 
+    it("should redact passwords of ACL SETUSER", function () {
+      expect(
+        sanitizeArgs("acl", [
+          "SETUSER",
+          "alice",
+          "on",
+          ">s3cret",
+          "~*",
+          "+@all",
+        ])
+      ).to.eql(["SETUSER", "alice", "on", "?", "~*", "+@all"]);
+      expect(
+        sanitizeArgs("ACL", ["setuser", "alice", "#" + "a".repeat(64), "<old"])
+      ).to.eql(["setuser", "alice", "?", "?"]);
+    });
+
+    it("should redact the values of CONFIG SET", function () {
+      expect(sanitizeArgs("config", ["SET", "requirepass", "s3cret"])).to.eql([
+        "SET",
+        "requirepass",
+        "?",
+      ]);
+      expect(
+        sanitizeArgs("CONFIG", [
+          "set",
+          "masterauth",
+          "s3cret",
+          "maxmemory",
+          "1gb",
+        ])
+      ).to.eql(["set", "masterauth", "?", "maxmemory", "?"]);
+    });
+
     it("should redact all args for unknown custom commands", function () {
       expect(sanitizeArgs("mycustomcmd", ["arg1", "arg2"])).to.eql(["?", "?"]);
     });
