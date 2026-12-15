@@ -1,8 +1,5 @@
 import { wait } from "./test.util";
-import type {
-  CreateDatabaseConfig,
-  RedisConnectionConfig,
-} from "./test.util";
+import type { CreateDatabaseConfig, RedisConnectionConfig } from "./test.util";
 import { CreateDatabaseConfigType, getCreateDatabaseConfig } from "./test.util";
 
 export type ActionType =
@@ -21,7 +18,9 @@ export type ActionType =
   | "update_cluster_config"
   | "delete_database"
   | "create_database"
-  | "topology_change_standalone";
+  | "topology_change_standalone"
+  | "slot_migrate"
+  | "reset_cluster";
 
 export const TOPOLOGY_CHANGE_STANDALONE_EFFECTS = [
   "data_movement_no_conn_drop",
@@ -31,7 +30,20 @@ export const TOPOLOGY_CHANGE_STANDALONE_EFFECTS = [
 ] as const;
 
 export type TopologyChangeStandaloneEffect =
-  (typeof TOPOLOGY_CHANGE_STANDALONE_EFFECTS)[number];
+  typeof TOPOLOGY_CHANGE_STANDALONE_EFFECTS[number];
+
+/**
+ * OSS cluster API slot migrations. They make the server emit the SMIGRATING
+ * and SMIGRATED maintenance push notifications.
+ */
+export const SLOT_MIGRATE_EFFECTS = [
+  "add",
+  "remove",
+  "remove-add",
+  "slot-shuffle",
+] as const;
+
+export type SlotMigrateEffect = typeof SLOT_MIGRATE_EFFECTS[number];
 
 type ActionParameters = {
   [key: string]: unknown;
@@ -47,7 +59,7 @@ type BdbScopedParameters = ClusterScopedParameters & {
 
 type BaseActionRequest<
   TType extends ActionType,
-  TParameters extends ActionParameters | undefined = undefined,
+  TParameters extends ActionParameters | undefined = undefined
 > = TParameters extends ActionParameters
   ? {
       type: TType;
@@ -130,7 +142,10 @@ export type ExecuteRladminCommandActionRequest = BaseActionRequest<
   ActionParameters
 >;
 
-export type MigrateActionRequest = BaseActionRequest<"migrate", ActionParameters>;
+export type MigrateActionRequest = BaseActionRequest<
+  "migrate",
+  ActionParameters
+>;
 
 export type BindActionRequest = BaseActionRequest<"bind", ActionParameters>;
 
@@ -163,6 +178,23 @@ export type TopologyChangeStandaloneActionRequest = BaseActionRequest<
   }
 >;
 
+export type SlotMigrateActionRequest = BaseActionRequest<
+  "slot_migrate",
+  ClusterScopedParameters & {
+    bdb_id: string;
+    effect: SlotMigrateEffect;
+    trigger: string;
+  }
+>;
+
+export type ResetClusterActionRequest = BaseActionRequest<
+  "reset_cluster",
+  ClusterScopedParameters & {
+    clean_all_dbs?: boolean;
+    clean_maintenance_mode?: boolean;
+  }
+>;
+
 export type ActionRequest =
   | DmcRestartActionRequest
   | FailoverActionRequest
@@ -179,27 +211,37 @@ export type ActionRequest =
   | UpdateClusterConfigActionRequest
   | DeleteDatabaseActionRequest
   | CreateDatabaseActionRequest
-  | TopologyChangeStandaloneActionRequest;
+  | TopologyChangeStandaloneActionRequest
+  | SlotMigrateActionRequest
+  | ResetClusterActionRequest;
 
-export interface TopologyChangeStandaloneTriggerRequirement {
+export interface EffectTriggerRequirement {
   dbconfig: CreateDatabaseConfig;
   [key: string]: unknown;
 }
 
-export interface TopologyChangeStandaloneTrigger {
+export interface EffectTrigger {
   name: string;
-  requirements: TopologyChangeStandaloneTriggerRequirement[];
+  requirements: EffectTriggerRequirement[];
 }
 
-export interface TopologyChangeStandaloneTriggersResponse {
-  triggers: TopologyChangeStandaloneTrigger[];
+export interface EffectTriggersResponse {
+  triggers: EffectTrigger[];
 }
 
-export interface TopologyChangeStandaloneTriggerCombo {
-  effect: TopologyChangeStandaloneEffect;
+/** One (effect, trigger, database config) combination to run. */
+export interface EffectTriggerCombo<TEffect extends string> {
+  effect: TEffect;
   trigger: string;
   databaseConfig: CreateDatabaseConfig;
 }
+
+export type TopologyChangeStandaloneTriggerRequirement =
+  EffectTriggerRequirement;
+export type TopologyChangeStandaloneTrigger = EffectTrigger;
+export type TopologyChangeStandaloneTriggersResponse = EffectTriggersResponse;
+export type TopologyChangeStandaloneTriggerCombo =
+  EffectTriggerCombo<TopologyChangeStandaloneEffect>;
 
 export interface ActionStatus {
   status: string;
@@ -219,6 +261,19 @@ interface CreatedDatabaseResponse {
   tls: boolean;
   raw_endpoints: DatabaseEndpoint[];
 }
+
+/** One combination per (trigger, database config requirement). */
+const toTriggerCombos = <TEffect extends string>(
+  effect: TEffect,
+  triggers: EffectTrigger[]
+): EffectTriggerCombo<TEffect>[] =>
+  triggers.flatMap((trigger) =>
+    (trigger.requirements ?? []).map((requirement) => ({
+      effect,
+      trigger: trigger.name,
+      databaseConfig: requirement.dbconfig,
+    }))
+  );
 
 export class FaultInjectorClient {
   readonly baseUrl: string;
@@ -347,7 +402,9 @@ export class FaultInjectorClient {
     };
   }
 
-  createClusterTestDatabase(namePrefix: string): Promise<RedisConnectionConfig> {
+  createClusterTestDatabase(
+    namePrefix: string
+  ): Promise<RedisConnectionConfig> {
     return this.createDatabase(
       getCreateDatabaseConfig(CreateDatabaseConfigType.CLUSTER, namePrefix)
     );
@@ -428,21 +485,10 @@ export class FaultInjectorClient {
       clusterIndex
     );
 
-    const combos: TopologyChangeStandaloneTriggerCombo[] = [];
-    for (const trigger of triggers ?? []) {
-      if (trigger.name === "maintenance_mode") {
-        continue;
-      }
-      for (const requirement of trigger.requirements ?? []) {
-        combos.push({
-          effect,
-          trigger: trigger.name,
-          databaseConfig: requirement.dbconfig,
-        });
-      }
-    }
-
-    return combos;
+    return toTriggerCombos(
+      effect,
+      (triggers ?? []).filter((trigger) => trigger.name !== "maintenance_mode")
+    );
   }
 
   /**
@@ -468,6 +514,72 @@ export class FaultInjectorClient {
         effect,
         trigger,
       },
+    });
+  }
+
+  /**
+   * Lists the valid triggers, and the database configuration each one
+   * requires, for an OSS cluster API slot migration effect.
+   */
+  getSlotMigrateTriggers(
+    effect: SlotMigrateEffect
+  ): Promise<EffectTriggersResponse> {
+    return this.request("GET", `/slot-migrate?effect=${effect}`);
+  }
+
+  /**
+   * Flattens the discovered triggers for a slot migration effect into
+   * (effect, trigger, database config) combinations.
+   */
+  async listSlotMigrateTriggerCombos(
+    effect: SlotMigrateEffect
+  ): Promise<EffectTriggerCombo<SlotMigrateEffect>[]> {
+    const { triggers } = await this.getSlotMigrateTriggers(effect);
+    return toTriggerCombos(effect, triggers ?? []);
+  }
+
+  /**
+   * Runs a slot migration effect against the database using one of the
+   * triggers discovered via getSlotMigrateTriggers().
+   */
+  slotMigrateAction({
+    bdbId,
+    effect,
+    trigger,
+    clusterIndex = 0,
+  }: {
+    bdbId: number;
+    effect: SlotMigrateEffect;
+    trigger: string;
+    clusterIndex?: number;
+  }) {
+    return this.triggerAction<{ action_id: string }>({
+      type: "slot_migrate",
+      parameters: {
+        bdb_id: String(bdbId),
+        cluster_index: clusterIndex,
+        effect,
+        trigger,
+      },
+    });
+  }
+
+  /**
+   * Deletes every database on the cluster and takes every node out of
+   * maintenance mode, so a failed action cannot leave the cluster without
+   * room for the next one.
+   */
+  async resetCluster() {
+    const { action_id } = await this.triggerAction<{ action_id: string }>({
+      type: "reset_cluster",
+      parameters: {
+        clean_all_dbs: true,
+        clean_maintenance_mode: true,
+      },
+    });
+
+    return this.waitForAction(action_id, {
+      maxWaitTimeMs: 240_000,
     });
   }
 

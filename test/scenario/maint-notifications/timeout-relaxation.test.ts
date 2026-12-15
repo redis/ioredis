@@ -3,7 +3,10 @@ import * as diagnostics_channel from "node:diagnostics_channel";
 import type { Redis } from "../../../lib";
 import type { MaintenanceNotification } from "../../../lib/maintNotifications";
 import type MaintenanceManager from "../../../lib/maintNotifications/MaintenanceManager";
-import { EffectRunner } from "../utils/effect-runner";
+import {
+  EffectRunner,
+  STANDALONE_TOPOLOGY_CHANGE,
+} from "../utils/effect-runner";
 import { FaultInjectorClient } from "../utils/fault-injector";
 import {
   createMaintenanceStartWait,
@@ -100,7 +103,8 @@ describe("Timeout Relaxation During Maintenance E2E", function () {
   this.timeout(1_800_000);
 
   const effectRunner = new EffectRunner(
-    new FaultInjectorClient(getFaultInjectorUrl())
+    new FaultInjectorClient(getFaultInjectorUrl()),
+    STANDALONE_TOPOLOGY_CHANGE
   );
 
   interface TrackedClient {
