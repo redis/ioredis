@@ -7,6 +7,13 @@ const DEFAULT_CONNECTION_BUCKETS = [
   0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10,
 ];
 
+const METRICS_STATE = {
+  INITIALIZING: "initializing",
+  DISABLED: "disabled",
+} as const;
+
+type MetricsState = typeof METRICS_STATE[keyof typeof METRICS_STATE];
+
 /** Metric groups accepted by {@link OpenTelemetry.init}. */
 export type MetricGroup = typeof SUPPORTED_METRIC_GROUPS[number];
 
@@ -91,7 +98,7 @@ function setupMetrics(config?: ObservabilityConfig) {
   const api = loadApi();
   const metrics = config?.metrics;
   if (!metrics?.enabled) {
-    return "disabled";
+    return METRICS_STATE.DISABLED;
   }
 
   const { enabledMetricGroups = DEFAULT_METRIC_GROUPS } = metrics;
@@ -99,7 +106,7 @@ function setupMetrics(config?: ObservabilityConfig) {
     throw new TypeError("enabledMetricGroups must be an array");
   }
   if (enabledMetricGroups.length === 0) {
-    return "disabled";
+    return METRICS_STATE.DISABLED;
   }
   const groups = new Set<MetricGroup>(enabledMetricGroups);
   for (const group of groups) {
@@ -121,7 +128,7 @@ function setupMetrics(config?: ObservabilityConfig) {
   };
 }
 
-let state: "initializing" | ReturnType<typeof setupMetrics> | undefined;
+let state: MetricsState | ReturnType<typeof setupMetrics> | undefined;
 
 /** @internal */
 export function resolveMetricAttributes(
@@ -148,14 +155,14 @@ export class OpenTelemetry {
    * Reentrant and subsequent calls throw. If setup fails, fix the cause and retry.
    */
   static init(config?: ObservabilityConfig): void {
-    if (state === "initializing") {
+    if (state === METRICS_STATE.INITIALIZING) {
       throw new Error("OpenTelemetry initialization is already in progress");
     }
     if (state !== undefined) {
       throw new Error("OpenTelemetry already initialized");
     }
 
-    state = "initializing";
+    state = METRICS_STATE.INITIALIZING;
     try {
       state = setupMetrics(config);
     } catch (err) {
