@@ -1011,6 +1011,59 @@ Command arguments are sanitized before emission using rules adapted from `@opent
 
 Context types (`CommandTraceContext`, `BatchOperationContext`, `ConnectTraceContext`) are exported from `ioredis`.
 
+## OpenTelemetry metrics configuration
+
+Metrics are off by default. You can import and use ioredis without installing
+OpenTelemetry. To call `OpenTelemetry.init()`, install the optional peer, even
+if you supply a provider or disable metrics.
+
+```shell
+npm install @opentelemetry/api@1
+```
+
+Start your SDK and register its global meter provider before calling
+`OpenTelemetry.init()`, or pass a provider directly as `metrics.meterProvider`.
+An explicit provider takes precedence. Then construct your clients.
+
+```typescript
+import Redis, { OpenTelemetry } from "ioredis";
+
+OpenTelemetry.init({
+  metrics: {
+    enabled: true,
+    enabledMetricGroups: ["connection-basic", "resiliency"],
+    bucketsConnectionCreateTime: [0.001, 0.005, 0.01, 0.1, 1],
+    customAttributes: { service: "checkout" },
+  },
+});
+
+const redis = new Redis({
+  metrics: { customAttributes: { component: "inventory" } },
+});
+```
+
+With metrics enabled and at least one group selected, ioredis validates the
+configuration and requests one meter with scope `ioredis` and the package
+version. A no-op meter is accepted and stays selected. **This API emits no
+metrics.** Your application manages SDK startup, export, flush and shutdown.
+
+- `metrics.enabled` defaults to `false`. Omitting metrics, disabling them or
+  passing an empty group list completes initialization without requesting a meter.
+- `enabledMetricGroups` defaults to both supported groups, `connection-basic`
+  and `resiliency`. An explicit list replaces the defaults. Repeated names count
+  once and unsupported names throw when enabled.
+- `bucketsConnectionCreateTime` defaults to
+  `[0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]` seconds. Supply at least one
+  finite, nonnegative boundary in strictly increasing order. The SDK controls aggregation.
+- Only `metrics.customAttributes` can be set per client. Use
+  `redisOptions.metrics.customAttributes` for Cluster. Choose low-cardinality
+  strings, numbers or booleans. Client values override global values, which
+  override built-in values with the same keys.
+
+Initialization is synchronous. The first success is final for this copy of
+ioredis, including a disabled configuration. Calling again or during setup
+throws. If setup throws, correct the cause and retry.
+
 ## Offline Queue
 
 When a command can't be processed by Redis (being sent before the `ready` event), by default, it's added to the offline queue and will be

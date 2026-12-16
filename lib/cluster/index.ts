@@ -6,6 +6,7 @@ import Command from "../Command";
 import ClusterAllFailedError from "../errors/ClusterAllFailedError";
 import Pipeline from "../Pipeline";
 import Redis from "../Redis";
+import { cloneClientMetrics } from "../redis/RedisOptions";
 import ScanStream from "../ScanStream";
 import { addTransactionSupport, Transaction } from "../transaction";
 import {
@@ -161,6 +162,12 @@ class Cluster<
 
     this.startupNodes = startupNodes;
     this.options = defaults({}, options, DEFAULT_CLUSTER_OPTIONS, this.options);
+    if (this.options.redisOptions?.metrics) {
+      this.options.redisOptions = {
+        ...this.options.redisOptions,
+        metrics: cloneClientMetrics(this.options.redisOptions.metrics),
+      };
+    }
     this.options.himportFieldsets = cloneHimportFieldsets(
       this.options.himportFieldsets
     );

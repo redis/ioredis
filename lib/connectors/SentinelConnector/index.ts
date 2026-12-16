@@ -14,6 +14,7 @@ import AbstractConnector, { ErrorEmitter } from "../AbstractConnector";
 import { NetStream, ProtocolVersion, ReplyMappingMode } from "../../types";
 import Redis from "../../Redis";
 import { RedisOptions } from "../../redis/RedisOptions";
+import type { ClientMetricConfig } from "../../opentelemetry";
 import { FailoverDetector } from "./FailoverDetector";
 import type { StandaloneConnectionOptions } from "../StandaloneConnector";
 
@@ -77,6 +78,7 @@ export interface SentinelConnectionOptions {
   failoverDetector?: boolean | undefined;
   protocol?: ProtocolVersion | undefined;
   replyMapping?: ReplyMappingMode | undefined;
+  metrics?: ClientMetricConfig | undefined;
 }
 
 export default class SentinelConnector extends AbstractConnector {
@@ -374,6 +376,7 @@ export default class SentinelConnector extends AbstractConnector {
       enableReadyCheck: false,
       protocol: this.options.protocol,
       replyMapping: "legacy",
+      metrics: this.options.metrics,
       connectTimeout: this.options.connectTimeout,
       commandTimeout: this.options.sentinelCommandTimeout,
       ...options,

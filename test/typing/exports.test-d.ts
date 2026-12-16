@@ -1,4 +1,5 @@
-import { expectAssignable, expectType } from "tsd";
+import type { MeterProvider } from "@opentelemetry/api";
+import { expectAssignable, expectNotAssignable, expectType } from "tsd";
 import {
   Redis,
   Cluster,
@@ -7,6 +8,11 @@ import {
   ClusterStatus,
   MaintEndpointType,
   MaintNotifications,
+  OpenTelemetry,
+  ObservabilityConfig,
+  MetricConfig,
+  MetricGroup,
+  OTelAttributes,
 } from "../../built";
 
 // The types used by the public API are exported, so consumers can name them
@@ -39,3 +45,23 @@ expectAssignable<ClusterStatus>("ready");
 // Smart Client Handoff option unions are public.
 expectAssignable<MaintNotifications>("disabled");
 expectAssignable<MaintEndpointType>("external-fqdn");
+
+declare const meterProvider: MeterProvider;
+const enabledMetricGroups = ["connection-basic", "resiliency"] as const;
+expectAssignable<readonly MetricGroup[]>(enabledMetricGroups);
+expectNotAssignable<MetricGroup>("unknown");
+const customAttributes: OTelAttributes = {
+  service: "cart",
+  tier: 1,
+  live: true,
+};
+const metrics: MetricConfig = {
+  enabled: true,
+  meterProvider,
+  enabledMetricGroups,
+  bucketsConnectionCreateTime: [0.001, 0.1, 1] as const,
+  customAttributes,
+};
+const config: ObservabilityConfig = { metrics };
+expectType<void>(OpenTelemetry.init(config));
+expectType<void>(OpenTelemetry.init());
