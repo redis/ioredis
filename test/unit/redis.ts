@@ -103,6 +103,10 @@ describe("Redis", () => {
         option = getOption("rediss://host");
         expect(option).to.have.property("tls", true);
 
+        // URL schemes are case-insensitive, and parseURL accepts them as such.
+        option = getOption("REDISS://host");
+        expect(option).to.have.property("tls", true);
+
         option = getOption("rediss://example.test", {
           tls: { hostname: "example.test" },
         });

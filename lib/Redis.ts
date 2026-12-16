@@ -1462,7 +1462,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         defaults(options, arg);
       } else if (typeof arg === "string") {
         defaults(options, parseURL(arg));
-        if (arg.startsWith("rediss://")) {
+        // URL schemes are case-insensitive, as parseURL() treats them.
+        if (/^rediss:\/\//i.test(arg)) {
           isTls = true;
         }
       } else if (typeof arg === "number") {
