@@ -547,6 +547,20 @@ describeOrSkip("tracing", function () {
       ]);
     });
 
+    it("should redact the password rules of ACL SETUSER", function () {
+      expect(
+        sanitizeArgs("acl", ["SETUSER", "alice", "on", ">secret", "~*"])
+      ).to.eql(["SETUSER", "alice", "on", "?", "~*"]);
+    });
+
+    it("should redact the values of CONFIG SET", function () {
+      expect(sanitizeArgs("CONFIG", ["SET", "requirepass", "secret"])).to.eql([
+        "SET",
+        "requirepass",
+        "?",
+      ]);
+    });
+
     it("should redact all args for unknown custom commands", function () {
       expect(sanitizeArgs("mycustomcmd", ["arg1", "arg2"])).to.eql(["?", "?"]);
     });
