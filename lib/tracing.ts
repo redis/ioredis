@@ -1,3 +1,4 @@
+import Command from "./Command";
 import type { CommandParameter } from "./types";
 
 // Argument sanitization rules adapted from @opentelemetry/redis-common (Apache 2.0).
@@ -36,7 +37,10 @@ export function sanitizeArgs(
   }
 
   if (allowedArgCount === -1) {
-    return args.map((a) => String(a));
+    // Some of these commands carry credentials (ACL SETUSER, CONFIG SET), so
+    // redact the same arguments as the errors that carry the command do.
+    const redacted = Command.redactSensitiveArgs(commandName, args);
+    return args.map((a, i) => (redacted[i] === a ? String(a) : "?"));
   }
 
   const result: string[] = [];
