@@ -1014,11 +1014,12 @@ Context types (`CommandTraceContext`, `BatchOperationContext`, `ConnectTraceCont
 ## OpenTelemetry metrics configuration
 
 Metrics are off by default. You can import and use ioredis without installing
-OpenTelemetry. To call `OpenTelemetry.init()`, install the optional peer, even
-if you supply a provider or disable metrics.
+OpenTelemetry. To call `OpenTelemetry.init()`, install the optional peer
+`@opentelemetry/api` 1.x (minimum 1.3.0), even if you supply a provider or
+disable metrics.
 
 ```shell
-npm install @opentelemetry/api@1
+npm install "@opentelemetry/api@^1.3.0"
 ```
 
 Start your SDK and register its global meter provider before calling

@@ -138,7 +138,8 @@ export class OpenTelemetry {
   /**
    * Register a global meter provider first or pass `metrics.meterProvider`,
    * then call this method once before creating clients. Even disabled
-   * initialization requires the optional peer `@opentelemetry/api` version 1.
+   * initialization requires the optional peer `@opentelemetry/api` 1.x
+   * (minimum 1.3.0).
    *
    * Validates the selection and retains one meter when enabled. This method
    * emits no metrics. The application owns SDK startup, export, flush and shutdown.
