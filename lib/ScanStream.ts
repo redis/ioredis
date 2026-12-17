@@ -46,7 +46,7 @@ export default class ScanStream extends Readable {
     }
     this.opt.redis[this.opt.command](args, (err, res) => {
       if (err) {
-        this.emit("error", err);
+        this.destroy(err);
         return;
       }
       this._redisCursor = res[0] instanceof Buffer ? res[0].toString() : res[0];
