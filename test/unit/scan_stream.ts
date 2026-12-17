@@ -5,6 +5,19 @@ import Redis from "../../lib/Redis";
 describe("ScanStream", () => {
   afterEach(() => sinon.restore());
 
+  it("destroys the stream when a scan command fails", async () => {
+    const redis = new Redis({ lazyConnect: true });
+    const error = new Error("scan failed");
+    sinon.stub(redis, "scan").callsArgWith(1, error);
+
+    const stream = redis.scanStream();
+    const failure = new Promise((resolve) => stream.once("error", resolve));
+    stream.resume();
+
+    expect(await failure).to.equal(error);
+    expect(stream.destroyed).to.equal(true);
+  });
+
   for (const command of ["hscan", "sscan", "zscan"]) {
     for (const suffix of ["", "Buffer"]) {
       it(`preserves an empty key in ${command}${suffix}Stream`, async () => {
