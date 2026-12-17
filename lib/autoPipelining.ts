@@ -88,12 +88,20 @@ export function shouldUseAutoPipelining(
   functionName: string,
   commandName: string
 ): boolean {
+  if (
+    !functionName ||
+    !client.options.enableAutoPipelining ||
+    client.isPipeline
+  ) {
+    return false;
+  }
+
+  const lowerCaseCommand = commandName.toLowerCase();
   return (
-    functionName &&
-    client.options.enableAutoPipelining &&
-    !client.isPipeline &&
-    !notAllowedAutoPipelineCommands.includes(commandName) &&
-    !client.options.autoPipeliningIgnoredCommands.includes(commandName)
+    !notAllowedAutoPipelineCommands.includes(lowerCaseCommand) &&
+    !client.options.autoPipeliningIgnoredCommands.some(
+      (cmd) => cmd.toLowerCase() === lowerCaseCommand
+    )
   );
 }
 
@@ -196,7 +204,9 @@ export function executeWithAutoPipelining(
   // When scaleReads is enabled, separate read and write commands into different pipelines
   // so they can be routed to replicas and masters respectively
   if (client.isCluster && client.options.scaleReads !== "master") {
-    const isReadOnly = exists(commandName) && hasFlag(commandName, "readonly");
+    const isReadOnly =
+      exists(commandName, { caseInsensitive: true }) &&
+      hasFlag(commandName, "readonly", { nameCaseInsensitive: true });
     slotKey += isReadOnly ? ":read" : ":write";
   }
 

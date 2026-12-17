@@ -37,6 +37,50 @@ describe("autoPipelining", function () {
     }
   });
 
+  it("should match disallowed and ignored commands case-insensitively", function () {
+    const client = {
+      options: {
+        enableAutoPipelining: true,
+        autoPipeliningIgnoredCommands: ["ping", "HGETALL"],
+      },
+      isPipeline: false,
+    };
+    for (const name of ["SUBSCRIBE", "Multi", "AUTH", "PING", "hgetall"]) {
+      expect(
+        shouldUseAutoPipelining(client, "call", name),
+        `${name} must bypass auto pipelines`
+      ).to.equal(false);
+    }
+    expect(shouldUseAutoPipelining(client, "call", "GET")).to.equal(true);
+  });
+
+  it("should route uppercase read-only commands to read pipelines when scaleReads is enabled", async function () {
+    const redis = new Redis(30000, {
+      enableAutoPipelining: true,
+      lazyConnect: true,
+    });
+    Object.defineProperty(redis, "isCluster", { value: true });
+    (redis.options as any).scaleReads = "slave";
+    (redis as any).slots = new Array(16384).fill(["127.0.0.1:3000"]);
+    (redis as any)._groupsBySlot = new Array(16384);
+    const exec = sinon.stub(Pipeline.prototype, "exec").callsFake(function () {
+      return Promise.resolve([]);
+    });
+
+    try {
+      redis.call("GET", "foo").catch(() => {});
+      redis.call("SET", "foo", "bar").catch(() => {});
+      expect([...(redis as any)._autoPipelines.keys()]).to.have.members([
+        "127.0.0.1:3000:read",
+        "127.0.0.1:3000:write",
+      ]);
+      await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+      exec.restore();
+      redis.disconnect();
+    }
+  });
+
   it("should be able to efficiently get array args", function () {
     expectGetFirstValueIs([], undefined);
     expectGetFirstValueIs([null, "key"], null);
