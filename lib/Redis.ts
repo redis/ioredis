@@ -41,6 +41,7 @@ import {
   resolveTLSProfile,
 } from "./utils";
 import { WatchError } from "./errors";
+import { getClientRegistry } from "./opentelemetry";
 import {
   traceCommand,
   traceConnect,
@@ -1511,6 +1512,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       );
     }
     this.status = status;
+    // Deferred events can arrive after another session has already started.
+    if (status === "connect") getClientRegistry()?.register(this);
+    else if (status === "end") getClientRegistry()?.unregister(this);
     process.nextTick(this.emit.bind(this, status, arg));
   }
 

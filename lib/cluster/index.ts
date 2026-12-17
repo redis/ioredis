@@ -6,6 +6,7 @@ import Command from "../Command";
 import ClusterAllFailedError from "../errors/ClusterAllFailedError";
 import Pipeline from "../Pipeline";
 import Redis from "../Redis";
+import { getClientRegistry } from "../opentelemetry";
 import { cloneClientMetrics } from "../redis/RedisOptions";
 import ScanStream from "../ScanStream";
 import { addTransactionSupport, Transaction } from "../transaction";
@@ -277,6 +278,7 @@ class Cluster<
       this.emit("-node", redis);
     });
     this.connectionPool.on("+node", (redis) => {
+      getClientRegistry()?.inheritParent(this, redis.options);
       this.emit("+node", redis);
     });
     this.connectionPool.on("drain", () => {
@@ -1283,6 +1285,8 @@ class Cluster<
       ),
     });
 
+    getClientRegistry()?.inheritParent(this, duplicatedConnection.options);
+
     // Ignore error events since we will handle
     // exceptions for the CLUSTER SLOTS command.
     duplicatedConnection.on("error", noop);
@@ -1488,6 +1492,14 @@ class Cluster<
       throw new Error("`startupNodes` should contain at least one node.");
     }
     const startupNodes = normalizeNodeOptions(this.startupNodes);
+    const registry = getClientRegistry();
+    if (registry && !registry.parents.has(this)) {
+      registry.parents.set(this, {
+        prefix: startupNodes
+          .map(({ host, port }) => `${host}:${port}`)
+          .join(","),
+      });
+    }
 
     const hostnames = getUniqueHostnamesFromOptions(startupNodes);
     if (hostnames.length === 0) {

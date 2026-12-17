@@ -3,6 +3,7 @@ import ConnectionPool from "./ConnectionPool";
 import { getConnectionName, getNodeKey, NodeRole } from "./util";
 import { sample, noop, Debug } from "../utils";
 import Redis from "../Redis";
+import { getClientRegistry } from "../opentelemetry";
 
 const debug = Debug("cluster:subscriber");
 
@@ -182,6 +183,8 @@ export default class ClusterSubscriber {
       // clients.
       maintNotifications: "disabled" as const,
     });
+
+    getClientRegistry()?.inheritParent(options, this.subscriber.options);
 
     // Ignore the errors since they're handled in the connection pool.
     this.subscriber.on("error", noop);

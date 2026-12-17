@@ -1,3 +1,4 @@
+import ClientRegistry from "./ClientRegistry";
 import { PACKAGE_VERSION } from "./utils/version";
 
 const DEFAULT_METRIC_GROUPS = ["connection-basic", "resiliency"] as const;
@@ -125,10 +126,16 @@ function setupMetrics(config?: ObservabilityConfig) {
     customAttributes: { ...metrics.customAttributes },
     meterProvider,
     meter: meterProvider.getMeter("ioredis", PACKAGE_VERSION),
+    registry: groups.has("connection-basic") ? new ClientRegistry() : undefined,
   };
 }
 
 let state: MetricsState | ReturnType<typeof setupMetrics> | undefined;
+
+/** @internal */
+export function getClientRegistry(): ClientRegistry | undefined {
+  return typeof state === "object" ? state.registry : undefined;
+}
 
 /** @internal */
 export function resolveMetricAttributes(

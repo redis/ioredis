@@ -2,6 +2,7 @@ import EventEmitter = require("events");
 import { getConnectionName, getNodeKey, RedisOptions } from "./util";
 import { Debug, defaults } from "../utils";
 import Redis from "../Redis";
+import { getClientRegistry } from "../opentelemetry";
 import { ClusterOptions } from "./ClusterOptions";
 import ShardedSubscriberHealthCheck from "./ShardedSubscriberHealthCheck";
 const debug = Debug("cluster:subscriberGroup:shardedSubscriber");
@@ -82,6 +83,7 @@ export default class ShardedSubscriber {
       ),
     );
 
+    getClientRegistry()?.inheritParent(options, this.instance.options);
     this.lazyConnect = redisOptions?.lazyConnect ?? true;
 
     this.nodeKey = getNodeKey(options);

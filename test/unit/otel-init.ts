@@ -9,12 +9,13 @@ describe("OpenTelemetry.init", () => {
   const modulePath = require.resolve("../../lib/opentelemetry");
   let original: NodeModule | undefined;
   let OpenTelemetry: typeof import("../../lib").OpenTelemetry;
+  let getClientRegistry: typeof import("../../lib/opentelemetry").getClientRegistry;
   let globalGetMeter: sinon.SinonSpy;
 
   beforeEach(() => {
     original = require.cache[modulePath];
     delete require.cache[modulePath];
-    OpenTelemetry = require(modulePath).OpenTelemetry;
+    ({ OpenTelemetry, getClientRegistry } = require(modulePath));
     globalGetMeter = sinon.spy(metrics, "getMeter");
   });
 
@@ -40,15 +41,21 @@ describe("OpenTelemetry.init", () => {
     const meterProvider = {
       getMeter: sinon.stub().callsFake(() => {
         expect(() => OpenTelemetry.init()).to.throw(/in progress/);
+        expect(getClientRegistry()).to.be.undefined;
         return {};
       }),
     };
     meterProvider.getMeter.onFirstCall().throws(failure);
     const config = { metrics: { enabled: true, meterProvider } };
 
+    expect(getClientRegistry()).to.be.undefined;
     expect(() => OpenTelemetry.init(config)).to.throw(failure);
+    expect(getClientRegistry()).to.be.undefined;
     OpenTelemetry.init(config);
+    const registry = getClientRegistry();
+    expect(registry).to.exist;
     expect(() => OpenTelemetry.init()).to.throw(/already initialized/);
+    expect(getClientRegistry()).to.equal(registry);
     sinon.assert.calledTwice(meterProvider.getMeter);
     sinon.assert.alwaysCalledWithExactly(
       meterProvider.getMeter,
@@ -76,6 +83,7 @@ describe("OpenTelemetry.init", () => {
       bucketsConnectionCreateTime: Object.freeze([0, 0.001, 1]),
     });
     sinon.assert.calledOnce(globalGetMeter);
+    expect(getClientRegistry()).to.be.undefined;
   });
 
   for (const config of [
@@ -86,6 +94,7 @@ describe("OpenTelemetry.init", () => {
   ]) {
     it(`stays disabled after init(${JSON.stringify(config)})`, () => {
       OpenTelemetry.init(config);
+      expect(getClientRegistry()).to.be.undefined;
       expect(() => OpenTelemetry.init({ metrics: { enabled: true } })).to.throw(
         /already initialized/
       );
