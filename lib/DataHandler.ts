@@ -529,8 +529,9 @@ function leaveSubscriberModeIfDone(
 // mirrors the old `redis-parser` running with `returnBuffers: true`.
 
 // RESP2-compatible shapes: RESP3-only container and numeric types are
-// flattened so replies are identical across both protocols. Strings stay
-// buffers; utf8 conversion is decided per command by `replyEncoding`.
+// flattened, so commands with a native ioredis API reply identically across
+// both protocols. Strings stay buffers; utf8 conversion is decided per
+// command by `replyEncoding`.
 const legacyTypeMapping: TypeMapping = {
   [RESP_TYPES.SIMPLE_STRING]: Buffer,
   [RESP_TYPES.BLOB_STRING]: Buffer,
