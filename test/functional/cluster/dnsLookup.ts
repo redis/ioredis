@@ -114,6 +114,67 @@ describe("cluster:dnsLookup", () => {
     });
   });
 
+  [
+    {
+      title: "the default clusterRetryStrategy",
+      options: {},
+    },
+    {
+      title: "a clusterRetryStrategy that returns null",
+      options: { clusterRetryStrategy: () => null },
+    },
+  ].forEach(({ title, options }) => {
+    it(`ignores a stale lookup failure after reconnecting (${title})`, async () => {
+      const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];
+      new MockServer(
+        30001,
+        (argv) => (argv[0] === "get" ? "bar" : undefined),
+        slotTable
+      );
+
+      const lookups: Array<(err: Error | null, address?: string) => void> = [];
+      const cluster = new Cluster([{ host: "a.com", port: "30001" }], {
+        lazyConnect: true,
+        dnsLookup(_, callback) {
+          lookups.push(callback);
+        },
+        ...options,
+      });
+      const events: string[] = [];
+      ["close", "reconnecting", "end"].forEach((event) => {
+        cluster.on(event, () => events.push(event));
+      });
+
+      try {
+        // The first attempt is superseded while its lookup is still pending.
+        const first = expect(cluster.connect()).to.be.rejectedWith(
+          "stale lookup failure"
+        );
+        cluster.disconnect();
+        const second = cluster.connect();
+        expect(lookups.length).to.eql(2);
+
+        lookups[1](null, "127.0.0.1");
+        await second;
+        expect(cluster.status).to.eql("ready");
+
+        // The lookup of the first attempt fails late: only its own promise
+        // rejects, the ready connection must stay untouched.
+        lookups[0](new Error("stale lookup failure"));
+        await first;
+        // Status events are emitted on the next tick.
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(events).to.eql([]);
+        expect(cluster.status).to.eql("ready");
+        expect(lookups.length).to.eql(2);
+        expect(await cluster.get("foo")).to.eql("bar");
+      } finally {
+        cluster.disconnect();
+      }
+    });
+  });
+
   ["disconnect", "quit"].forEach((method) => {
     it(`ends when ${method}() is called while resolving the startup nodes`, async () => {
       const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];

@@ -435,9 +435,13 @@ class Cluster<
           }
         })
         .catch((err) => {
-          this.setStatus("close");
-          this.handleCloseEvent(err);
-          this.invokeReadyDelayedCallbacks(err);
+          // A stale attempt must only reject its own promise: a newer
+          // connect() owns the status and the pending callbacks by now.
+          if (this.connectionEpoch === epoch) {
+            this.setStatus("close");
+            this.handleCloseEvent(err);
+            this.invokeReadyDelayedCallbacks(err);
+          }
           reject(err);
         });
     });
