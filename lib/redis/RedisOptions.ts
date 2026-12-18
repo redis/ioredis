@@ -164,10 +164,15 @@ export interface CommonRedisOptions extends CommanderOptions {
    * Only supported when `protocol` is 3.
    *
    * - `"legacy"` (default): RESP2-compatible shapes. Map replies arrive as
-   *   flat `[key, value, ...]` arrays and doubles as strings, so replies are
-   *   identical across both protocols.
+   *   flat `[key, value, ...]` arrays and doubles as strings, so commands with
+   *   a native ioredis API reply identically across both protocols.
    * - `"resp3"`: map replies arrive as plain objects (with string keys) and
    *   doubles as numbers.
+   *
+   * Module commands sent through `call()`, such as `FT.*` and `JSON.*`, have
+   * no native ioredis API and return what the server sends, so their replies
+   * can differ between the two protocols. To keep the ioredis 5 shape for
+   * these commands, use `protocol: 2`.
    *
    * @default "legacy"
    */
