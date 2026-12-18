@@ -195,7 +195,15 @@ export default class ConnectionPool extends EventEmitter {
    * The old node will be removed.
    */
   reset(nodes: RedisOptions[]): void {
-    debug("Reset with %O", nodes);
+    // @ts-expect-error
+    if (debug.enabled) {
+      debug(
+        "Reset with %O",
+        nodes.map((node) =>
+          node.password ? { ...node, password: "[REDACTED]" } : node
+        )
+      );
+    }
     const newNodes = {};
     nodes.forEach((node) => {
       const key = getNodeKey(node);

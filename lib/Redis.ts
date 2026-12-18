@@ -696,7 +696,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           this._getDescription(),
           this.condition.select,
           command.name,
-          command.args
+          Command.redactSensitiveArgs(command.name, command.args)
         );
       }
 
@@ -723,7 +723,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           this._getDescription(),
           this.condition?.select,
           command.name,
-          command.args
+          Command.redactSensitiveArgs(command.name, command.args)
         );
       }
 
