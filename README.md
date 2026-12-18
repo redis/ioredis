@@ -736,8 +736,15 @@ Set `protocol: 2` to skip RESP3.
 and is only valid with `protocol: 3`:
 
 - **`"legacy"`** (default): RESP2-compatible shapes — maps as flat
-  `[key, value, ...]` arrays, doubles as strings. Identical across both protocols.
+  `[key, value, ...]` arrays, doubles as strings. Commands with a native
+  ioredis API reply identically across both protocols.
 - **`"resp3"`**: maps as plain objects, doubles as numbers.
+
+Module commands sent through `call()`, such as `FT.*` and `JSON.*`, have no
+native ioredis API and return what the server sends. The server sends a
+different structure for them under RESP3, which the type conversion cannot
+turn back into the RESP2 layout, so their replies can differ between the two
+protocols. To keep the ioredis 5 shape for these commands, use `protocol: 2`.
 
 ```javascript
 const redis = new Redis({ protocol: 3, replyMapping: "resp3" });
