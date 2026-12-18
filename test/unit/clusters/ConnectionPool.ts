@@ -1,3 +1,4 @@
+import rDebug = require("debug");
 import * as sinon from "sinon";
 import { expect } from "chai";
 import ConnectionPool from "../../../lib/cluster/ConnectionPool";
@@ -199,6 +200,37 @@ describe("ConnectionPool", () => {
       otherNode.emit("end");
 
       expect(drains).to.eql(1);
+    });
+  });
+
+  describe("#reset", () => {
+    it("redacts node passwords in the debug log", () => {
+      const logs: string[] = [];
+      const originalLog = rDebug.log;
+      rDebug.log = (...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      };
+      // enable() also writes process.env.DEBUG, so keep the previous namespaces
+      const originalNamespaces = rDebug.disable();
+      rDebug.enable("ioredis:cluster:connectionPool");
+      const pool = new ConnectionPool({});
+
+      try {
+        pool.reset([
+          { host: "127.0.0.1", port: 30001, password: "node-secret" },
+          { host: "127.0.0.1", port: 30002 },
+        ]);
+
+        const output = logs.join("\n");
+        expect(output).to.include("Reset with");
+        expect(output).to.not.include("node-secret");
+        expect(output).to.include("[REDACTED]");
+        expect(output).to.include("30002");
+      } finally {
+        pool.reset([]);
+        rDebug.log = originalLog;
+        rDebug.enable(originalNamespaces);
+      }
     });
   });
 });

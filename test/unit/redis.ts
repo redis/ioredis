@@ -1,3 +1,4 @@
+import rDebug = require("debug");
 import * as sinon from "sinon";
 import { expect } from "chai";
 import Command from "../../lib/Command";
@@ -256,6 +257,97 @@ describe("Redis", () => {
         HimportCoordinatorModule.unbindHimportCoordinator(redis);
         connect.restore();
         intercept.restore();
+      }
+    });
+  });
+
+  describe("debug log of sent commands", () => {
+    let logs: string[];
+    let originalLog: typeof rDebug.log;
+    let originalNamespaces: string;
+
+    beforeEach(() => {
+      logs = [];
+      originalLog = rDebug.log;
+      rDebug.log = (...args: unknown[]) => {
+        logs.push(args.map(String).join(" "));
+      };
+      // enable() also writes process.env.DEBUG, so keep the previous namespaces
+      originalNamespaces = rDebug.disable();
+      rDebug.enable("ioredis:redis");
+    });
+
+    afterEach(() => {
+      rDebug.log = originalLog;
+      rDebug.enable(originalNamespaces);
+    });
+
+    const sendCommands = (redis: Redis) => {
+      const commands = [
+        new Command("auth", ["app", "auth-secret"]),
+        new Command("hello", ["3", "AUTH", "app", "hello-secret"]),
+        new Command("config", ["SET", "requirepass", "config-secret"]),
+        new Command("get", ["visible-key"]),
+      ];
+      commands.forEach((command) => {
+        command.promise.catch(() => {});
+        redis.sendCommand(command);
+      });
+    };
+
+    const expectRedacted = () => {
+      const output = logs.join("\n");
+      expect(output).to.not.match(/auth-secret|hello-secret|config-secret/);
+      expect(output).to.include("[REDACTED]");
+      expect(output).to.include("visible-key");
+    };
+
+    it("redacts credentials of queued commands", () => {
+      const redis = new Redis({ lazyConnect: true });
+      const connect = sinon.stub(redis, "connect").resolves();
+      redis.condition = {
+        select: 0,
+        subscriber: false,
+        protocol: 2,
+        replyMapping: "legacy",
+        handshake: false,
+        watching: false,
+      };
+
+      try {
+        sendCommands(redis);
+        expect(logs.some((line) => line.includes("queue command"))).to.equal(
+          true
+        );
+        expectRedacted();
+      } finally {
+        connect.restore();
+      }
+    });
+
+    it("redacts credentials of written commands", () => {
+      const redis = new Redis({ lazyConnect: true });
+      const connect = sinon.stub(redis, "connect").resolves();
+      redis.status = "ready";
+      redis.condition = {
+        select: 0,
+        subscriber: false,
+        protocol: 2,
+        replyMapping: "legacy",
+        handshake: false,
+        watching: false,
+      };
+      // @ts-expect-error a stand-in for the socket
+      redis.stream = { writable: true, write: sinon.spy() };
+
+      try {
+        sendCommands(redis);
+        expect(logs.some((line) => line.includes("write command"))).to.equal(
+          true
+        );
+        expectRedacted();
+      } finally {
+        connect.restore();
       }
     });
   });
