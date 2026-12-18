@@ -4,7 +4,10 @@ import type {
   MaintenanceNotification,
   MovingNotification,
 } from "../../../lib/maintNotifications";
-import { EffectRunner } from "../utils/effect-runner";
+import {
+  EffectRunner,
+  STANDALONE_TOPOLOGY_CHANGE,
+} from "../utils/effect-runner";
 import { FaultInjectorClient } from "../utils/fault-injector";
 import {
   createMaintenanceStartWait,
@@ -22,7 +25,8 @@ describe("Configuration Effects E2E", function () {
   this.timeout(1_800_000);
 
   const effectRunner = new EffectRunner(
-    new FaultInjectorClient(getFaultInjectorUrl())
+    new FaultInjectorClient(getFaultInjectorUrl()),
+    STANDALONE_TOPOLOGY_CHANGE
   );
 
   effectRunner.it(

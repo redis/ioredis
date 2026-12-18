@@ -1,15 +1,47 @@
 /// <reference types="mocha" />
 
+import { Test } from "mocha";
 import type {
   ActionStatus,
+  EffectTriggerCombo,
+  SlotMigrateEffect,
   TopologyChangeStandaloneEffect,
-  TopologyChangeStandaloneTriggerCombo,
 } from "./fault-injector";
 import { FaultInjectorClient } from "./fault-injector";
 import type { RedisConnectionConfig } from "./test.util";
 
-export interface EffectTriggerContext {
-  effect: TopologyChangeStandaloneEffect;
+/** How the runner discovers and starts one family of fault injector effects. */
+export interface EffectFamily<TEffect extends string> {
+  listTriggerCombos(
+    faultInjector: FaultInjectorClient,
+    effect: TEffect
+  ): Promise<EffectTriggerCombo<TEffect>[]>;
+  start(
+    faultInjector: FaultInjectorClient,
+    params: { bdbId: number; effect: TEffect; trigger: string }
+  ): Promise<{ action_id: string }>;
+}
+
+/** Standalone topology changes (MIGRATING, MOVING, FAILING_OVER, ...). */
+export const STANDALONE_TOPOLOGY_CHANGE: EffectFamily<TopologyChangeStandaloneEffect> =
+  {
+    listTriggerCombos: (faultInjector, effect) =>
+      faultInjector.listTopologyChangeStandaloneTriggerCombos(effect),
+    start: (faultInjector, params) =>
+      faultInjector.topologyChangeStandaloneAction(params),
+  };
+
+/** OSS cluster API slot migrations (SMIGRATING, SMIGRATED). */
+export const SLOT_MIGRATION: EffectFamily<SlotMigrateEffect> = {
+  listTriggerCombos: (faultInjector, effect) =>
+    faultInjector.listSlotMigrateTriggerCombos(effect),
+  start: (faultInjector, params) => faultInjector.slotMigrateAction(params),
+};
+
+export interface EffectTriggerContext<
+  TEffect extends string = TopologyChangeStandaloneEffect
+> {
+  effect: TEffect;
   trigger: string;
   /** Connection details of the database created for this trigger. */
   databaseConfig: RedisConnectionConfig;
@@ -25,73 +57,93 @@ export interface RunningEffect {
 const EFFECT_TIMEOUT_MS = 240_000;
 
 /**
- * Drives the fault injector lifecycle for standalone topology change
- * effects: trigger discovery, database creation, effect execution and
- * cleanup. Test bodies receive a context with the created database and the
- * effect controls, and keep their assertions inline.
+ * Drives the fault injector lifecycle for one family of effects: trigger
+ * discovery, database creation, effect execution and cleanup. Test bodies
+ * receive a context with the created database and the effect controls, and
+ * keep their assertions inline.
  */
-export class EffectRunner {
+export class EffectRunner<TEffect extends string> {
   private readonly combosByEffect = new Map<
-    TopologyChangeStandaloneEffect,
-    TopologyChangeStandaloneTriggerCombo[]
+    TEffect,
+    EffectTriggerCombo<TEffect>[]
   >();
 
-  constructor(private readonly faultInjector: FaultInjectorClient) {}
+  /**
+   * With `resetCluster`, every test first deletes all databases on the
+   * cluster and takes its nodes out of maintenance mode, as the node-redis
+   * scenarios do, so an earlier failed effect cannot affect it.
+   */
+  constructor(
+    private readonly faultInjector: FaultInjectorClient,
+    private readonly family: EffectFamily<TEffect>,
+    private readonly options: { resetCluster?: boolean } = {}
+  ) {}
 
   /**
-   * Defines one mocha test for an effect, titled `<title> [<effect>]`. The
-   * body runs once per discovered trigger combination. Each run gets a
-   * dedicated database that is deleted after the effect has settled.
-   * An optional trigger selects all configurations for that trigger and
-   * fails the test if discovery does not provide it.
+   * Defines a mocha suite for an effect, titled `<title> [<effect>]`, with
+   * one test per discovered trigger combination, titled
+   * `<trigger>, <database config>`. Each test gets a dedicated database that
+   * is deleted after the effect has settled. An optional trigger selects all
+   * configurations for that trigger.
+   *
+   * Discovery is asynchronous, so the tests are added from a `before` hook.
+   * Mocha skips the hooks of a suite without a matching test, so filter
+   * runs with `--grep` on the effect or the title, not on a trigger.
    */
   it(
     title: string,
-    effect: TopologyChangeStandaloneEffect,
-    run: (context: EffectTriggerContext) => Promise<void>,
+    effect: TEffect,
+    run: (context: EffectTriggerContext<TEffect>) => Promise<void>,
     options: { trigger?: string } = {}
   ): void {
     const triggerLabel = options.trigger ? `, ${options.trigger}` : "";
-    it(`${title} [${effect}${triggerLabel}]`, async () => {
-      await this.runEffect(effect, run, options.trigger);
+    let combos: EffectTriggerCombo<TEffect>[] = [];
+
+    const suite = describe(`${title} [${effect}${triggerLabel}]`, () => {
+      before(async () => {
+        combos = await this.discoverTriggers(effect, options.trigger);
+        for (const combo of combos) {
+          suite.addTest(
+            new Test(`${combo.trigger}, ${combo.databaseConfig.name}`, () =>
+              this.runCombo(effect, combo, run)
+            )
+          );
+        }
+      });
+
+      it("discovers trigger combinations", () => {
+        if (combos.length === 0) {
+          throw new Error(
+            `No triggers discovered for effect: ${effect}${triggerLabel}`
+          );
+        }
+      });
     });
   }
 
-  private async runEffect(
-    effect: TopologyChangeStandaloneEffect,
-    run: (context: EffectTriggerContext) => Promise<void>,
-    trigger?: string
+  private async runCombo(
+    effect: TEffect,
+    combo: EffectTriggerCombo<TEffect>,
+    run: (context: EffectTriggerContext<TEffect>) => Promise<void>
   ): Promise<void> {
-    const discovered = await this.discoverTriggers(effect);
-    const combos = trigger
-      ? discovered.filter((combo) => combo.trigger === trigger)
-      : discovered;
-
-    if (combos.length === 0) {
-      throw new Error(
-        `No triggers discovered for effect: ${effect}${
-          trigger ? `, trigger: ${trigger}` : ""
-        }`
-      );
+    if (this.options.resetCluster) {
+      await this.faultInjector.resetCluster();
     }
+    const databaseConfig = await this.faultInjector.createDatabase(
+      combo.databaseConfig
+    );
+    console.log(
+      `    effect=${effect} trigger=${combo.trigger} bdb=${databaseConfig.bdbId}`
+    );
 
-    for (const combo of combos) {
-      const databaseConfig = await this.faultInjector.createDatabase(
-        combo.databaseConfig
-      );
-      console.log(
-        `    effect=${effect} trigger=${combo.trigger} bdb=${databaseConfig.bdbId}`
-      );
-
-      await this.runTrigger(effect, combo, databaseConfig, run);
-    }
+    await this.runTrigger(effect, combo, databaseConfig, run);
   }
 
   private async runTrigger(
-    effect: TopologyChangeStandaloneEffect,
-    combo: TopologyChangeStandaloneTriggerCombo,
+    effect: TEffect,
+    combo: EffectTriggerCombo<TEffect>,
     databaseConfig: RedisConnectionConfig,
-    run: (context: EffectTriggerContext) => Promise<void>
+    run: (context: EffectTriggerContext<TEffect>) => Promise<void>
   ): Promise<void> {
     const errors: unknown[] = [];
     let effectStarted = false;
@@ -117,7 +169,7 @@ export class EffectRunner {
 
             runningEffectTask = Promise.resolve()
               .then(() =>
-                this.faultInjector.topologyChangeStandaloneAction({
+                this.family.start(this.faultInjector, {
                   bdbId: databaseConfig.bdbId,
                   effect,
                   trigger: combo.trigger,
@@ -164,26 +216,31 @@ export class EffectRunner {
       throw errors[0];
     }
     if (errors.length > 1) {
+      // Mocha prints only the message, not the aggregated errors.
+      const messages = errors.map((error) =>
+        error instanceof Error ? error.message : String(error)
+      );
       throw new AggregateError(
         errors,
-        `Multiple failures while running effect ${effect} with trigger ${combo.trigger}`
+        `Multiple failures while running effect ${effect} with trigger ${
+          combo.trigger
+        }:\n${messages.map((message) => `- ${message}`).join("\n")}`
       );
     }
   }
 
   private async discoverTriggers(
-    effect: TopologyChangeStandaloneEffect
-  ): Promise<TopologyChangeStandaloneTriggerCombo[]> {
-    const cached = this.combosByEffect.get(effect);
-    if (cached) {
-      return cached;
+    effect: TEffect,
+    trigger?: string
+  ): Promise<EffectTriggerCombo<TEffect>[]> {
+    let combos = this.combosByEffect.get(effect);
+    if (!combos) {
+      combos = await this.family.listTriggerCombos(this.faultInjector, effect);
+      this.combosByEffect.set(effect, combos);
     }
 
-    const combos =
-      await this.faultInjector.listTopologyChangeStandaloneTriggerCombos(
-        effect
-      );
-    this.combosByEffect.set(effect, combos);
-    return combos;
+    return trigger
+      ? combos.filter((combo) => combo.trigger === trigger)
+      : combos;
   }
 }
