@@ -495,10 +495,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   duplicate<Override extends Partial<RedisOptions> | undefined = undefined>(
     override?: Override
   ): Redis<ReplyMappingFromOptions<ReplyMapping, Override>> {
-    return new Redis({
+    const duplicated = new Redis({
       ...this.options,
       ...(override ?? {}),
     }) as Redis<ReplyMappingFromOptions<ReplyMapping, Override>>;
+    this.copyDefinedCommandsTo(duplicated);
+    return duplicated;
   }
 
   /**

@@ -292,6 +292,33 @@ describe("Redis", () => {
     });
   });
 
+  describe("#duplicate", () => {
+    it("inherits commands defined with defineCommand", () => {
+      const redis = new Redis({ lazyConnect: true, keyPrefix: "orig:" });
+      redis.defineCommand("myget", {
+        lua: "return redis.call('get', KEYS[1])",
+        numberOfKeys: 1,
+        readOnly: true,
+      });
+
+      const duplicated = redis.duplicate({ keyPrefix: "dup:" });
+
+      expect(duplicated.scriptsSet).to.have.property("myget");
+      expect(duplicated.myget).to.be.a("function");
+      expect(duplicated.mygetBuffer).to.be.a("function");
+      expect(duplicated.scriptsSet.myget.definition).to.eql({
+        lua: "return redis.call('get', KEYS[1])",
+        numberOfKeys: 1,
+        readOnly: true,
+      });
+      // The duplicate's own key prefix applies, not the original's.
+      expect(duplicated.scriptsSet.myget.keyPrefix).to.eql("dup:");
+
+      redis.disconnect();
+      duplicated.disconnect();
+    });
+  });
+
   describe("#handleReconnection", () => {
     it("emits an error when the db-restoring select fails on reconnectOnError", async () => {
       const redis = new Redis({ lazyConnect: true, reconnectOnError: () => 2 });

@@ -59,6 +59,25 @@ describe("cluster", () => {
     expect(duplicate.options.subscriberNodeRole).to.eql("slave");
   });
 
+  it("inherits commands defined with defineCommand when duplicated", () => {
+    const cluster = new Cluster([{}], { lazyConnect: true });
+    cluster.defineCommand("myget", {
+      lua: "return redis.call('get', KEYS[1])",
+      numberOfKeys: 1,
+    });
+
+    const duplicate = cluster.duplicate();
+
+    expect(duplicate.scriptsSet).to.have.property("myget");
+    expect(duplicate.myget).to.be.a("function");
+    expect(duplicate.mygetBuffer).to.be.a("function");
+    expect(duplicate.scriptsSet.myget.definition).to.eql({
+      lua: "return redis.call('get', KEYS[1])",
+      numberOfKeys: 1,
+      readOnly: false,
+    });
+  });
+
   it("disables slotsRefreshInterval by default", () => {
     const cluster = new Cluster([{}]);
     expect(cluster.options.slotsRefreshInterval).to.eql(undefined);

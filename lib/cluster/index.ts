@@ -556,9 +556,11 @@ class Cluster<
         overrideOptions.redisOptions
       );
     }
-    return new Cluster(startupNodes, options) as Cluster<
+    const duplicated = new Cluster(startupNodes, options) as Cluster<
       ReplyMappingFromClusterOptions<ReplyMapping, OverrideOptions>
     >;
+    this.copyDefinedCommandsTo(duplicated);
+    return duplicated;
   }
 
   /**

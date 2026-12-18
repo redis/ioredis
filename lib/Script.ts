@@ -39,6 +39,24 @@ export default class Script {
     };
   }
 
+  /**
+   * The definition this script was created from, without the key prefix,
+   * so the command can be redefined on another client (e.g. a duplicate)
+   * using that client's own key prefix.
+   */
+  get definition(): {
+    lua: string;
+    numberOfKeys?: number;
+    readOnly?: boolean;
+  } {
+    return {
+      lua: this.lua,
+      numberOfKeys:
+        typeof this.numberOfKeys === "number" ? this.numberOfKeys : undefined,
+      readOnly: this.readOnly,
+    };
+  }
+
   execute(container: any, args: any[], options: any, callback?: Callback) {
     if (typeof this.numberOfKeys === "number") {
       args.unshift(this.numberOfKeys);

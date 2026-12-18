@@ -81,6 +81,21 @@ class Commander<Context extends ClientContext = { type: "default" }> {
   }
 
   /**
+   * Redefine every custom command defined on this client on another client,
+   * so a duplicated client inherits scripts registered with
+   * `defineCommand()` after construction, not only those passed via the
+   * `scripts` option. The other client's own key prefix applies.
+   *
+   * @ignore
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  copyDefinedCommandsTo(target: Commander<any>) {
+    Object.keys(this.scriptsSet).forEach((name) => {
+      target.defineCommand(name, this.scriptsSet[name].definition);
+    });
+  }
+
+  /**
    * @ignore
    */
   sendCommand(
