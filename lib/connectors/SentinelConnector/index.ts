@@ -14,6 +14,8 @@ import AbstractConnector, { ErrorEmitter } from "../AbstractConnector";
 import { NetStream, ProtocolVersion, ReplyMappingMode } from "../../types";
 import Redis from "../../Redis";
 import { RedisOptions } from "../../redis/RedisOptions";
+import { getClientRegistry } from "../../opentelemetry";
+import type { ClientMetricConfig } from "../../opentelemetry";
 import { FailoverDetector } from "./FailoverDetector";
 import type { StandaloneConnectionOptions } from "../StandaloneConnector";
 
@@ -77,6 +79,7 @@ export interface SentinelConnectionOptions {
   failoverDetector?: boolean | undefined;
   protocol?: ProtocolVersion | undefined;
   replyMapping?: ReplyMappingMode | undefined;
+  metrics?: ClientMetricConfig | undefined;
 }
 
 export default class SentinelConnector extends AbstractConnector {
@@ -96,6 +99,13 @@ export default class SentinelConnector extends AbstractConnector {
       throw new Error("Requires the name of master.");
     }
 
+    const registry = getClientRegistry();
+    if (registry) {
+      const first = options.sentinels[0];
+      registry.parents.set(options, {
+        prefix: `${first.host ?? "unknown"}:${first.port ?? "unknown"}/unknown`,
+      });
+    }
     this.sentinelIterator = new SentinelIterator(this.options.sentinels);
   }
 
@@ -374,10 +384,12 @@ export default class SentinelConnector extends AbstractConnector {
       enableReadyCheck: false,
       protocol: this.options.protocol,
       replyMapping: "legacy",
+      metrics: this.options.metrics,
       connectTimeout: this.options.connectTimeout,
       commandTimeout: this.options.sentinelCommandTimeout,
       ...options,
     });
+    getClientRegistry()?.inheritParent(this.options, redis.options);
     // @ts-expect-error
     return redis;
   }

@@ -7,9 +7,23 @@ import {
   HimportFieldset,
   MaintEndpointType,
   MaintNotifications,
+  ClientMetricConfig,
 } from "../../built";
 
 expectType<Redis>(new Redis());
+
+const metrics: ClientMetricConfig = { customAttributes: { component: "cart" } };
+expectType<Redis>(new Redis({ metrics }));
+expectType<Cluster>(new Cluster([], { redisOptions: { metrics } }));
+declare const meterProvider: import("@opentelemetry/api").MeterProvider;
+expectError(new Redis({ metrics: { enabled: true } }));
+expectError(new Redis({ metrics: { meterProvider } }));
+expectError(new Redis({ metrics: { bucketsConnectionCreateTime: [1] } }));
+expectError(new Redis({ metrics: { customAttributes: { keys: ["a"] } } }));
+expectError(
+  new Cluster([], { redisOptions: { metrics: { enabledMetricGroups: [] } } })
+);
+expectError(new Cluster([], { metrics }));
 
 // TCP
 expectType<Redis>(new Redis());
