@@ -89,6 +89,94 @@ describe("cluster", () => {
         getNodes.restore();
       }
     });
+
+    it("routes uppercase and mixed-case read-only commands according to scaleReads", () => {
+      const cluster = new Cluster([], { scaleReads: "slave" });
+      cluster.status = "ready";
+      const master = { sendCommand: sinon.spy() };
+      const slave = { sendCommand: sinon.spy() };
+      const getInstanceByKey = sinon
+        .stub(cluster["connectionPool"], "getInstanceByKey")
+        .callsFake((key) =>
+          key === "127.0.0.1:7000" ? (master as any) : (slave as any)
+        );
+
+      const upper = new Command("GET", ["key"]);
+      const mixed = new Command("Get", ["key"]);
+      cluster.slots[upper.getSlot()!] = ["127.0.0.1:7000", "127.0.0.1:7001"];
+
+      try {
+        cluster.sendCommand(upper);
+        cluster.sendCommand(mixed);
+        expect(slave.sendCommand.callCount).to.equal(2);
+        expect(master.sendCommand.called).to.equal(false);
+      } finally {
+        upper.resolve(Buffer.from("value"));
+        mixed.resolve(Buffer.from("value"));
+        getInstanceByKey.restore();
+      }
+    });
+
+    it("routes uppercase SSUBSCRIBE and SUNSUBSCRIBE through shardedSubscribers", async () => {
+      const cluster = new Cluster([], { shardedSubscribers: true });
+      cluster.status = "ready";
+      const subRedis = { sendCommand: sinon.spy() };
+      const shardedSubscribers = cluster["shardedSubscribers"]!;
+      const getResponsibleSubscriber = sinon
+        .stub(shardedSubscribers, "getResponsibleSubscriber")
+        .returns({ getInstance: () => subRedis } as any);
+      const addChannels = sinon
+        .stub(shardedSubscribers, "addChannels")
+        .returns(1);
+      const removeChannels = sinon
+        .stub(shardedSubscribers, "removeChannels")
+        .returns(0);
+      const sunsubscribeAll = sinon
+        .stub(shardedSubscribers, "sunsubscribeAll")
+        .resolves(0);
+
+      const ssub = new Command("SSUBSCRIBE", ["chan"]);
+      const sunsub = new Command("SUNSUBSCRIBE", ["chan"]);
+      const sunsubAll = new Command("SUNSUBSCRIBE", []);
+
+      try {
+        cluster.sendCommand(ssub);
+        cluster.sendCommand(sunsub);
+        const count = await cluster.sendCommand(sunsubAll);
+
+        expect(addChannels.calledOnceWith(["chan"])).to.equal(true);
+        expect(removeChannels.calledOnceWith(["chan"])).to.equal(true);
+        expect(sunsubscribeAll.calledOnce).to.equal(true);
+        expect(count).to.equal(0);
+        expect(subRedis.sendCommand.callCount).to.equal(2);
+      } finally {
+        ssub.resolve(1);
+        sunsub.resolve(0);
+        getResponsibleSubscriber.restore();
+        addChannels.restore();
+        removeChannels.restore();
+        sunsubscribeAll.restore();
+      }
+    });
+
+    it("dispatches uppercase CLUSTER command before cluster is ready", () => {
+      const cluster = new Cluster([]);
+      cluster.status = "connecting";
+      const node = { sendCommand: sinon.spy() };
+      const getSampleInstance = sinon
+        .stub(cluster["connectionPool"], "getSampleInstance")
+        .returns(node as any);
+      const command = new Command("CLUSTER", ["SLOTS"]);
+
+      try {
+        cluster.sendCommand(command);
+        expect(node.sendCommand.calledOnceWith(command)).to.equal(true);
+        expect(cluster["offlineQueue"].length).to.equal(0);
+      } finally {
+        command.resolve([]);
+        getSampleInstance.restore();
+      }
+    });
   });
 
   describe("offline queue", () => {

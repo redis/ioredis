@@ -682,11 +682,12 @@ class Cluster<
     ) {
       return command.promise;
     }
+    const commandName = command.name.toLowerCase();
     let to = this.options.scaleReads;
     if (to !== "master") {
       const isCommandReadOnly =
         command.isReadOnly ||
-        (exists(command.name) && hasFlag(command.name, "readonly"));
+        (exists(commandName) && hasFlag(commandName, "readonly"));
       if (!isCommandReadOnly) {
         to = "master";
       }
@@ -782,7 +783,7 @@ class Cluster<
         return;
       }
       let redis;
-      if (_this.status === "ready" || command.name === "cluster") {
+      if (_this.status === "ready" || commandName === "cluster") {
         if (node && node.redis) {
           redis = node.redis;
         } else if (
@@ -791,7 +792,7 @@ class Cluster<
         ) {
           if (
             _this.options.shardedSubscribers &&
-            (command.name == "ssubscribe" || command.name == "sunsubscribe")
+            (commandName == "ssubscribe" || commandName == "sunsubscribe")
           ) {
             // A zero-argument SUNSUBSCRIBE has no channel to compute a target
             // slot from, so it can't be routed to a single sharded subscriber.
@@ -799,7 +800,7 @@ class Cluster<
             // in that case; fan the command out across every sharded subscriber
             // that currently holds channels.
             if (
-              command.name == "sunsubscribe" &&
+              commandName == "sunsubscribe" &&
               command.getKeys().length === 0
             ) {
               _this.shardedSubscribers
@@ -821,11 +822,11 @@ class Cluster<
 
             let status = -1;
 
-            if (command.name == "ssubscribe") {
+            if (commandName == "ssubscribe") {
               status = _this.shardedSubscribers.addChannels(command.getKeys());
             }
 
-            if (command.name == "sunsubscribe") {
+            if (commandName == "sunsubscribe") {
               status = _this.shardedSubscribers.removeChannels(
                 command.getKeys()
               );
