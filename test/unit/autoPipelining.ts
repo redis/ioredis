@@ -3,6 +3,7 @@ import * as sinon from "sinon";
 import Command from "../../lib/Command";
 import Pipeline from "../../lib/Pipeline";
 import Redis from "../../lib/Redis";
+import Cluster from "../../lib/cluster";
 import {
   getFirstValueInFlattenedArray,
   shouldUseAutoPipelining,
@@ -204,6 +205,51 @@ describe("autoPipelining", function () {
       ]);
     } finally {
       redis.disconnect();
+    }
+  });
+
+  it("should route uppercase GET to replica and SET to master in cluster auto-pipelining with scaleReads", async () => {
+    const cluster = new Cluster([], {
+      lazyConnect: true,
+      scaleReads: "slave",
+      enableAutoPipelining: true,
+    });
+    cluster.status = "ready";
+    const master = {
+      sendCommand: sinon.spy((cmd: Command) => cmd.resolve("OK")),
+      stream: { write: sinon.spy() },
+    };
+    const slave = {
+      sendCommand: sinon.spy((cmd: Command) => cmd.resolve("value")),
+      stream: { write: sinon.spy() },
+    };
+    const getInstanceByKey = sinon
+      .stub(cluster["connectionPool"], "getInstanceByKey")
+      .callsFake((key) =>
+        key === "127.0.0.1:7000" ? (master as any) : (slave as any)
+      );
+
+    const slot = new Command("GET", ["k"]).getSlot()!;
+    cluster.slots[slot] = ["127.0.0.1:7000", "127.0.0.1:7001"];
+
+    try {
+      const getPromise = cluster.call("GET", "k");
+      const setPromise = cluster.call("SET", "k", "v");
+
+      expect([...(cluster as any)._autoPipelines.keys()]).to.have.members([
+        "127.0.0.1:7000,127.0.0.1:7001:read",
+        "127.0.0.1:7000,127.0.0.1:7001:write",
+      ]);
+
+      await Promise.all([getPromise, setPromise]);
+
+      expect(slave.sendCommand.callCount).to.equal(1);
+      expect(slave.sendCommand.firstCall.args[0].name).to.equal("GET");
+      expect(master.sendCommand.callCount).to.equal(1);
+      expect(master.sendCommand.firstCall.args[0].name).to.equal("SET");
+    } finally {
+      getInstanceByKey.restore();
+      cluster.disconnect();
     }
   });
 });

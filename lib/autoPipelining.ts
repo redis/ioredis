@@ -196,7 +196,9 @@ export function executeWithAutoPipelining(
   // When scaleReads is enabled, separate read and write commands into different pipelines
   // so they can be routed to replicas and masters respectively
   if (client.isCluster && client.options.scaleReads !== "master") {
-    const isReadOnly = exists(commandName) && hasFlag(commandName, "readonly");
+    const isReadOnly =
+      exists(commandName, { caseInsensitive: true }) &&
+      hasFlag(commandName, "readonly", { nameCaseInsensitive: true });
     slotKey += isReadOnly ? ":read" : ":write";
   }
 
