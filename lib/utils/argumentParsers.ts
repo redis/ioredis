@@ -74,8 +74,16 @@ export const parseBlockOption = (
   args: CommandParameter[]
 ): number | null | undefined => {
   for (let i = 0; i < args.length; i++) {
-    const token = parseStringArgument(args[i]);
-    if (token && token.toLowerCase() === "block") {
+    const token = parseStringArgument(args[i])?.toLowerCase();
+    if (token === "streams") {
+      break;
+    }
+    if (token === "group") {
+      // XREADGROUP takes a group and consumer name, which may look like options.
+      i += 2;
+      continue;
+    }
+    if (token === "block") {
       const duration = parseNumberArgument(args[i + 1]);
       if (duration === undefined) {
         return undefined;

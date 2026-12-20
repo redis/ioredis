@@ -634,6 +634,25 @@ describe("Command", () => {
         });
       });
 
+      it("does not interpret stream keys as options", () => {
+        const command = new Command("xread", ["STREAMS", "block", "0"]);
+        expect(command.extractBlockingTimeout()).to.be.null;
+      });
+
+      it("skips group and consumer names when looking for BLOCK", () => {
+        const command = new Command("xreadgroup", [
+          "GROUP",
+          "BLOCK",
+          "12",
+          "BLOCK",
+          5000,
+          "STREAMS",
+          "stream",
+          ">",
+        ]);
+        expect(command.extractBlockingTimeout()).to.equal(5000);
+      });
+
       it("handles BLOCK option with Buffer value", () => {
         const command = new Command("xread", [
           "BLOCK",
