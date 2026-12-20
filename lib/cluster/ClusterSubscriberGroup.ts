@@ -65,7 +65,8 @@ export default class ClusterSubscriberGroup {
    * @param slot
    */
   getResponsibleSubscriber(slot: number): ShardedSubscriber | undefined {
-    const nodeKey = this.clusterSlots[slot][0];
+    // An unassigned slot has no entry, and so no subscriber.
+    const nodeKey = this.clusterSlots[slot]?.[0];
     const sub = this.shardedSubscribers.get(nodeKey);
 
     if (sub && sub.subscriberStatus === "idle") {
@@ -399,7 +400,11 @@ export default class ClusterSubscriberGroup {
     this.subscriberToSlotsIndex = new Map();
 
     for (let slot = 0; slot < targetSlots.length; slot++) {
-      const node: string = targetSlots[slot][0];
+      // CLUSTER SLOTS leaves out unassigned slots, which leaves holes here.
+      const node: string | undefined = targetSlots[slot]?.[0];
+      if (!node) {
+        continue;
+      }
 
       if (!this.subscriberToSlotsIndex.has(node)) {
         this.subscriberToSlotsIndex.set(node, []);

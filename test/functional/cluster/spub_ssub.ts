@@ -5,6 +5,7 @@ import MockServer, {
   pubSubReply,
 } from "../../helpers/mock_server";
 import { expect } from "chai";
+import { AbortError } from "redis-errors";
 import { Cluster } from "../../../lib";
 import * as sinon from "sinon";
 import Redis from "../../../lib/Redis";
@@ -312,6 +313,45 @@ describe("cluster:spub/ssub", function () {
 
     group.stop();
     master.disconnect();
+  });
+
+  it("subscribes while some slots are unassigned", async () => {
+    const handler = function (argv) {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        // Slots 5001-9999 have no owner.
+        return [
+          [0, 5000, ["127.0.0.1", 30001]],
+          [10000, 16383, ["127.0.0.1", 30002]],
+        ];
+      }
+      if (argv[0] === "ssubscribe") {
+        return pubSubReply(2, "ssubscribe", argv[1]);
+      }
+    };
+    new MockServer(30001, handler);
+    new MockServer(30002, handler);
+    const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+      shardedSubscribers: true,
+    });
+
+    try {
+      await new Promise((resolve) => cluster.once("ready", resolve));
+
+      // "foo" hashes to slot 12182, owned by 127.0.0.1:30002.
+      expect(await cluster.ssubscribe("foo")).to.equal(1);
+
+      // "bar" hashes to slot 5061, which has no owner.
+      let error: Error | undefined;
+      try {
+        await cluster.ssubscribe("bar");
+      } catch (err) {
+        error = err;
+      }
+      expect(error).to.be.instanceOf(AbortError);
+      expect(error.message).to.equal("No sharded subscriber for slot: 5061");
+    } finally {
+      cluster.disconnect();
+    }
   });
 
   ([2, 3] as const).forEach((protocol) => {
