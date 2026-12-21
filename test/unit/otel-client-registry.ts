@@ -2,7 +2,7 @@ import AbstractConnector from "../../lib/connectors/AbstractConnector";
 import type { ClientAttributes } from "../../lib/ClientRegistry";
 import { expect } from "chai";
 import { once } from "events";
-import { loadCopy } from "../helpers/otel";
+import { loadCopy, trackSubscriptions } from "../helpers/otel";
 import type { Redis, Cluster } from "../../lib";
 import MockServer, { pubSubReply, pushFrame } from "../helpers/mock_server";
 
@@ -15,8 +15,14 @@ async function disconnect(client: Redis | Cluster) {
 describe("OpenTelemetry client registry", () => {
   const { Redis, Cluster, OpenTelemetry, getClientRegistry, clientId } =
     loadCopy();
-  OpenTelemetry.init({ metrics: { enabled: true } });
-  const registry = getClientRegistry();
+  let tracking: ReturnType<typeof trackSubscriptions>;
+  let registry: ReturnType<typeof getClientRegistry>;
+  before(() => {
+    tracking = trackSubscriptions();
+    OpenTelemetry.init({ metrics: { enabled: true } });
+    registry = getClientRegistry();
+  });
+  after(() => tracking.restore());
 
   const clients = () => {
     const result: ClientAttributes[] = [];

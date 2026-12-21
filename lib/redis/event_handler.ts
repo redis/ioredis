@@ -3,6 +3,9 @@
 import Deque = require("denque");
 import { AbortError } from "redis-errors";
 import Command from "../Command";
+import { expectedClose } from "../connectors/AbstractConnector";
+import { rejectCommand, reportError } from "../utils/commandErrors";
+import { clientId, errorChannel } from "../utils/diagnostics";
 import { MaxRetriesPerRequestError } from "../errors";
 import { CommandItem, Respondable } from "../types";
 import { Debug, noop, CONNECTION_CLOSED_ERROR_MSG } from "../utils";
@@ -330,14 +333,14 @@ function abortError(command: Respondable) {
 function abortIncompletePipelines(commandQueue: Deque<CommandItem>) {
   let expectedIndex = 0;
   for (let i = 0; i < commandQueue.length; ) {
-    const command = commandQueue.peekAt(i)?.command as Command;
-    const pipelineIndex = command.pipelineIndex;
+    const item = commandQueue.peekAt(i);
+    const pipelineIndex = (item.command as Command).pipelineIndex;
     if (pipelineIndex === undefined || pipelineIndex === 0) {
       expectedIndex = 0;
     }
     if (pipelineIndex !== undefined && pipelineIndex !== expectedIndex++) {
       commandQueue.remove(i, 1);
-      command.reject(abortError(command));
+      rejectCommand(item, abortError(item.command));
       continue;
     }
     i++;
@@ -370,6 +373,20 @@ function abortTransactionFragments(commandQueue: Deque<CommandItem>) {
 export function closeHandler(self) {
   return function () {
     const prevStatus = self.status;
+    if (
+      errorChannel.hasSubscribers &&
+      self.stream &&
+      !self.manuallyClosing &&
+      !expectedClose.has(self.stream)
+    ) {
+      errorChannel.publish({
+        clientId: clientId(self),
+        category: "network",
+        errorType: "SocketClosedUnexpectedlyError",
+        internal: false,
+        retryCount: 0,
+      });
+    }
     self.setStatus("close");
 
     // The timeout belongs to the stream that just closed and must not survive reconnect.
@@ -446,6 +463,10 @@ export function closeHandler(self) {
 export function errorHandler(self) {
   return function (error) {
     debug("error: %s", error);
+    if (errorChannel.hasSubscribers && !expectedClose.has(self.stream)) {
+      if (self.stream) expectedClose.add(self.stream);
+      reportError(self, error);
+    }
     self.silentEmit("error", error);
   };
 }
@@ -540,7 +561,7 @@ export function readyHandler(self, flushOfflineQueue: () => void) {
         debug("abort %d unfulfilled commands", self.prevCommandQueue.length);
         while (self.prevCommandQueue.length > 0) {
           const item = self.prevCommandQueue.shift();
-          item.command.reject(abortError(item.command));
+          rejectCommand(item, abortError(item.command));
         }
         self.prevCommandQueue = null;
       }

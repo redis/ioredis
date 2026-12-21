@@ -16,6 +16,7 @@ export interface DiagnosticEvents {
     clientId: number;
     internal: boolean;
     retryCount: number;
+    db?: number;
     category: "network" | "tls" | "auth" | "server" | "other";
     errorType: string;
     statusCode?: string;
@@ -57,6 +58,17 @@ export function createDiagnosticChannel<Name extends keyof DiagnosticEvents>(
   return diagnosticsChannel?.channel(name) ?? noopChannel;
 }
 
+export const readyChannel = createDiagnosticChannel("ioredis:connection:ready");
+export const closedChannel = createDiagnosticChannel(
+  "ioredis:connection:closed"
+);
+export const relaxedChannel = createDiagnosticChannel(
+  "ioredis:connection:relaxed-timeout"
+);
+export const handoffChannel = createDiagnosticChannel(
+  "ioredis:connection:handoff"
+);
+export const errorChannel = createDiagnosticChannel("ioredis:error");
 export const maintenanceChannel = createDiagnosticChannel(
   "ioredis:maintenance"
 );
