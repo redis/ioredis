@@ -38,6 +38,27 @@ describe("cluster", () => {
     expect(cluster.options).to.have.property("keyPrefix", "prefix:");
   });
 
+  it("keeps the configured metric attributes on node and subscriber connections", () => {
+    const customAttributes = { component: "inventory" };
+    const cluster = new Cluster([], {
+      redisOptions: { metrics: { customAttributes } },
+    });
+    customAttributes.component = "changed";
+    try {
+      const node = cluster["connectionPool"].findOrCreate({
+        host: "127.0.0.1",
+        port: 30001,
+      });
+      cluster["subscriber"].start();
+      const subscriber = cluster["subscriber"].getInstance();
+      const expected = { customAttributes: { component: "inventory" } };
+      expect(node.options.metrics).to.eql(expected);
+      expect(subscriber.options.metrics).to.eql(expected);
+    } finally {
+      cluster.disconnect();
+    }
+  });
+
   it("throws when scaleReads is invalid", () => {
     expect(() => {
       // @ts-expect-error

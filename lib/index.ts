@@ -3,6 +3,13 @@ exports = module.exports = require("./Redis").default;
 export { default } from "./Redis";
 export { default as Redis } from "./Redis";
 export { default as Cluster } from "./cluster";
+export { OpenTelemetry, type ObservabilityConfig } from "./opentelemetry";
+export type {
+  MetricConfig,
+  ClientMetricConfig,
+  MetricGroup,
+  OTelAttributes,
+} from "./metrics";
 
 /**
  * @ignore

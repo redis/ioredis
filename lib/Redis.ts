@@ -15,6 +15,7 @@ import AbstractConnector from "./connectors/AbstractConnector";
 import SentinelConnector from "./connectors/SentinelConnector";
 import * as eventHandler from "./redis/event_handler";
 import {
+  cloneClientMetrics,
   DEFAULT_REDIS_OPTIONS,
   ReconnectOnError,
   RedisOptions,
@@ -40,6 +41,7 @@ import {
   resolveTLSProfile,
 } from "./utils";
 import { WatchError } from "./errors";
+import { getClientRegistry } from "./opentelemetry";
 import {
   traceCommand,
   traceConnect,
@@ -190,6 +192,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   constructor(arg1?: unknown, arg2?: unknown, arg3?: unknown) {
     super();
     this.parseOptions(arg1, arg2, arg3);
+    if (this.options.metrics) {
+      this.options.metrics = cloneClientMetrics(this.options.metrics);
+    }
     this.maintConfiguredEndpoint = this.resolveMaintConfiguredEndpoint();
 
     EventEmitter.call(this);
@@ -255,6 +260,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     // end(or wait) -> connecting -> connect -> ready -> end
+    getClientRegistry()?.register(this);
     if (this.options.lazyConnect) {
       this.setStatus("wait");
     } else {
@@ -1508,6 +1514,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       );
     }
     this.status = status;
+    // A client may reconnect or already be connecting when init runs.
+    if (status === "connecting" || status === "connect") {
+      getClientRegistry()?.register(this);
+    } else if (status === "end") {
+      getClientRegistry()?.unregister(this);
+    }
     process.nextTick(this.emit.bind(this, status, arg));
   }
 

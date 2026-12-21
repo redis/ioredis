@@ -1,0 +1,111 @@
+import type Redis from "./Redis";
+import type Cluster from "./cluster";
+import type { ClientMetricConfig } from "./metrics";
+import {
+  ClientIdentity,
+  clusterId,
+  poolName,
+  telemetryHost,
+} from "./utils/clientIdentity";
+import { clientId } from "./utils/diagnostics";
+
+type LogicalClient = Pick<Cluster, "isCluster" | "options" | "status">;
+export type DiagnosticClient =
+  | Pick<Redis, "isCluster" | "options" | "status" | "condition" | "stream">
+  | LogicalClient;
+
+export interface ClientAttributes extends ClientMetricConfig {
+  identity?: Readonly<ClientIdentity>;
+  host?: string;
+  port?: number;
+  db?: number;
+}
+
+function isCluster(client: DiagnosticClient): client is LogicalClient {
+  return client.isCluster === true;
+}
+
+/** @internal */
+export default class ClientRegistry {
+  private readonly clients = new Map<number, WeakRef<DiagnosticClient>>();
+  // Each client owns its options. Identity survives end without retaining the client.
+  private readonly identities = new WeakMap<object, ClientIdentity>();
+  // Lazy clients may never reach end, even when no gauge is collecting.
+  private readonly abandoned = new FinalizationRegistry<number>((id) => {
+    this.clients.delete(id);
+  });
+
+  register(client: DiagnosticClient): void {
+    const id = clientId(client);
+    if (this.clients.has(id)) return;
+    if (!this.identities.has(client.options)) {
+      this.identities.set(
+        client.options,
+        new ClientIdentity(isCluster(client) ? undefined : client.options)
+      );
+    }
+    this.clients.set(id, new WeakRef(client));
+    this.abandoned.register(client, id, client);
+  }
+
+  unregister(client: DiagnosticClient): void {
+    this.clients.delete(clientId(client));
+    this.abandoned.unregister(client);
+  }
+
+  setClusterParent(options: object, nodes: Redis["options"][]): void {
+    const identity = this.identities.get(options);
+    if (identity) identity.parentId ??= clusterId(nodes);
+  }
+
+  inheritParent(source: object, child: object): void {
+    const identity = this.identities.get(child);
+    if (identity) identity.parentId = this.identities.get(source)?.parentId;
+  }
+
+  getAttributes(id: number): ClientAttributes | undefined {
+    const client = this.clients.get(id)?.deref();
+    if (client) return this.attributes(client);
+  }
+
+  forEachConnected(visit: (attributes: ClientAttributes) => void): void {
+    for (const [id, ref] of this.clients) {
+      const client = ref.deref();
+      if (!client) {
+        this.clients.delete(id);
+        continue;
+      }
+      // MONITOR changes the runtime status after ready on the same socket.
+      const status: string = client.status;
+      if (isCluster(client) || (status !== "ready" && status !== "monitoring"))
+        continue;
+      try {
+        visit(this.attributes(client));
+      } catch {
+        // A failed observation must not suppress the remaining connections.
+      }
+    }
+  }
+
+  private attributes(client: DiagnosticClient): ClientAttributes {
+    if (isCluster(client)) {
+      // A local Cluster failure has no physical server, database or pool.
+      return {
+        customAttributes:
+          client.options.redisOptions?.metrics?.customAttributes,
+      };
+    }
+    const { options, stream } = client;
+    const host = telemetryHost(stream?.remoteAddress);
+    const port = stream?.remotePort;
+    const identity = this.identities.get(options);
+    identity.pool ??= poolName(host, port, options.db);
+    return {
+      identity,
+      host,
+      port,
+      db: client.condition?.select ?? options.db,
+      customAttributes: options.metrics?.customAttributes,
+    };
+  }
+}

@@ -3,6 +3,7 @@ import Deque = require("denque");
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { EventEmitter } from "events";
 import * as sinon from "sinon";
+import { clientId } from "../../lib/utils/diagnostics";
 import Command from "../../lib/Command";
 import DataHandler, { COMMAND_QUEUE_DRAINED } from "../../lib/DataHandler";
 
@@ -134,6 +135,9 @@ describe("DataHandler", () => {
       unsubscribe("ioredis:maintenance", subscriber);
     }
 
+    for (const event of notifications) {
+      expect(event).to.have.property("clientId", clientId(setup.redis));
+    }
     expect(notifications).to.eql([
       {
         type: "MOVING",

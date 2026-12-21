@@ -4,6 +4,7 @@ import { SentinelConnectionOptions } from "../connectors/SentinelConnector";
 import { StandaloneConnectionOptions } from "../connectors/StandaloneConnector";
 import { ProtocolVersion, ReplyMappingMode } from "../types";
 import type { HimportFieldset } from "../himport/types";
+import type { ClientMetricConfig } from "../metrics";
 import type {
   MaintEndpointType,
   MaintNotifications,
@@ -17,6 +18,9 @@ export type RetryStrategy =
 
 export interface CommonRedisOptions extends CommanderOptions {
   Connector?: ConnectorConstructor | undefined;
+
+  /** Custom metric attributes for this client. Overrides global attributes with the same keys. */
+  metrics?: ClientMetricConfig | undefined;
 
   /**
    * Determines the delay in milliseconds before reconnecting after a connection loss.
@@ -337,6 +341,12 @@ export interface CommonRedisOptions extends CommanderOptions {
 export type RedisOptions = CommonRedisOptions &
   SentinelConnectionOptions &
   StandaloneConnectionOptions;
+
+export function cloneClientMetrics({
+  customAttributes,
+}: ClientMetricConfig): ClientMetricConfig {
+  return customAttributes ? { customAttributes: { ...customAttributes } } : {};
+}
 
 export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
   // Connection
