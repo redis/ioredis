@@ -1027,7 +1027,7 @@ Start your SDK and register its global meter provider before calling
 An explicit provider takes precedence. Then construct your clients.
 
 ```typescript
-import Redis, { OpenTelemetry } from "ioredis";
+import { Redis, OpenTelemetry } from "ioredis";
 
 OpenTelemetry.init({
   metrics: {
@@ -1108,8 +1108,11 @@ with the script body. A single operation can also produce several events.
 Cluster retries for `MOVED`, `ASK`, `TRYAGAIN` and `CLUSTERDOWN` include
 `redis.client.operation.retry_attempts` starting at 1. Retried failures have
 `redis.client.errors.internal=true`. On exhaustion, the final failure has
-`false` and retains the original server error code. Ordinary errors omit the
-retry attribute. Only recognized Redis error codes appear in
+`false` and retains the original server error code. A mixed Cluster pipeline
+that returns a `MOVED` or `ASK` error without retrying it counts that failure
+once, with `internal=false` and no retry attribute. Direct Redis connections
+omit these redirects. Ordinary errors omit the retry attribute.
+Only recognized Redis error codes appear in
 `db.response.status_code` so custom error text cannot create unbounded labels.
 
 For Redis error replies, `db.namespace` reflects the database selected when

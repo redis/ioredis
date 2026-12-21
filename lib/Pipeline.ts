@@ -273,7 +273,10 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       const error = this._result[i]?.[0];
       if (error && errorChannel.hasSubscribers) {
         const command = this._queue[i + ignoredCount];
-        if (!isTransactionCommand(command)) reportCommandError(command, error);
+        if (!isTransactionCommand(command)) {
+          const clusterAttempt = this.isCluster ? 0 : undefined;
+          reportCommandError(command, error, false, clusterAttempt);
+        }
       }
     }
     this.resolve(this._result.slice(0, this._result.length - ignoredCount));

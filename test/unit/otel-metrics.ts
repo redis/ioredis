@@ -782,6 +782,67 @@ describe("OpenTelemetry default metrics", () => {
     });
   }
 
+  for (const [code, retry] of [
+    ["MOVED", false],
+    ["ASK", false],
+    ["MOVED", true],
+  ] as const) {
+    it(`counts a mixed pipeline ${code} once (retry=${retry})`, async () => {
+      const add = sinon.spy();
+      enableErrors(add);
+      const host = "127.0.0.1";
+      const port = 32133;
+      const redirect = `${code} 12182 ${host}:32134`;
+      const slots = [
+        [0, 12182, [host, port]],
+        [12183, 16383, [host, 32134]],
+      ];
+      new MockServer(
+        port,
+        ([cmd]) => {
+          if (cmd === "get") return new Error(redirect);
+        },
+        slots
+      );
+      new MockServer(
+        32134,
+        ([cmd]) => {
+          if (cmd === "get") return "value";
+        },
+        slots
+      );
+      const cluster = new copy.Cluster([{ host, port }], {
+        enableReadyCheck: false,
+        maxRedirections: retry ? 1 : 0,
+      });
+      try {
+        const result = await cluster
+          .pipeline()
+          .get("foo")
+          .set("foo", "bar")
+          .exec();
+        if (retry) expect(result[0]).to.eql([null, "value"]);
+        else expect(result[0][0].message).to.equal(redirect);
+        expect(result[1]).to.eql([null, "OK"]);
+        sinon.assert.calledOnce(add);
+        const labels = add.firstCall.args[1];
+        expect(labels).to.include({
+          "server.port": String(port),
+          "db.namespace": "0",
+          "db.response.status_code": code,
+          "redis.client.errors.category": "server",
+          "redis.client.errors.internal": retry,
+          "error.type": "SimpleError",
+        });
+        expect(labels["redis.client.operation.retry_attempts"]).to.equal(
+          retry ? 1 : undefined
+        );
+      } finally {
+        cluster.disconnect();
+      }
+    });
+  }
+
   for (const terminal of ["ASK", "WRONGTYPE"]) {
     it(`counts MOVED and the terminal ${terminal} at the redirection limit`, async () => {
       const add = sinon.spy();

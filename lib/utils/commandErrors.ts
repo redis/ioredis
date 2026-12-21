@@ -154,13 +154,16 @@ export function reportError(
   client: DiagnosticClient,
   error: Error,
   internal = false,
-  retryCount = 0,
-  db?: number
+  db?: number,
+  clusterAttempt?: number
 ) {
   if (!errorChannel.hasSubscribers) return;
   const info = classify(error);
-  // Only the cluster router knows if a redirect will be followed.
-  if (!retryCount && (info.statusCode === "MOVED" || info.statusCode === "ASK"))
+  // Only Cluster reports redirects. A terminal pipeline result can have zero retries.
+  if (
+    clusterAttempt === undefined &&
+    (info.statusCode === "MOVED" || info.statusCode === "ASK")
+  )
     return;
   // A queue flush or a later command can fail after end. Only the outermost
   // synchronous publication owns the temporary registration.
@@ -170,7 +173,7 @@ export function reportError(
     errorChannel.publish({
       clientId: clientId(client),
       internal,
-      retryCount,
+      retryCount: clusterAttempt ?? 0,
       ...(db !== undefined && { db }),
       ...info,
     });
@@ -183,7 +186,7 @@ export function reportCommandError(
   command: OwnedCommand,
   error: Error,
   internal = false,
-  attempt = 0
+  clusterAttempt?: number
 ) {
   const client = command[owner]?.deref();
   if (!client) return;
@@ -205,5 +208,5 @@ export function reportCommandError(
   if (!internal) command[owner] = undefined;
   const db = command[failureDb];
   command[failureDb] = undefined;
-  reportError(client, error, internal, attempt, db);
+  reportError(client, error, internal, db, clusterAttempt);
 }

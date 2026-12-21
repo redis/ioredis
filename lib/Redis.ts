@@ -1414,7 +1414,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         rejectCommand(item, err);
         break;
       case 2:
-        reportError(this, err, true, 0, item.select);
+        reportError(this, err, true, item.select);
         if (this.status !== "reconnecting") {
           this.disconnect(true);
         }
