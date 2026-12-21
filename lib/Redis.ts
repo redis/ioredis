@@ -86,6 +86,7 @@ import {
 import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
 import Deque = require("denque");
 const debug = Debug("redis");
+const connectStarted = Symbol("connectStarted");
 
 export type RedisStatus =
   | "wait"
@@ -172,8 +173,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private offlineQueue: Deque;
   private connectionEpoch = 0;
-  private diagnosticRef?: WeakRef<this>;
-  private connectStarted?: number;
+  private [connectStarted]?: number;
   private retryAttempts = 0;
   private manuallyClosing = false;
   private socketTimeoutTimer: NodeJS.Timeout | undefined;
@@ -631,7 +631,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    */
   sendCommand(command: Command, stream?: WriteableStream): unknown {
     if (errorChannel.hasSubscribers) {
-      setCommandOwner(command, (this.diagnosticRef ??= new WeakRef(this)));
+      setCommandOwner(command, this);
     }
     command.setReplyContext(this.condition ?? this.options);
 
@@ -1566,21 +1566,21 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       getClientRegistry()?.register(this);
     }
     if (status === "connecting" && readyChannel.hasSubscribers) {
-      this.connectStarted = performance.now();
+      this[connectStarted] = performance.now();
     } else if (
       status === "ready" &&
       previous !== "ready" &&
       readyChannel.hasSubscribers
     ) {
-      const start = this.connectStarted;
-      this.connectStarted = undefined;
+      const start = this[connectStarted];
+      this[connectStarted] = undefined;
       readyChannel.publish({
         clientId: clientId(this),
         createTimeMs:
           start === undefined ? undefined : performance.now() - start,
       });
     } else if (status === "close" || status === "end") {
-      this.connectStarted = undefined;
+      this[connectStarted] = undefined;
       if (
         closedChannel.hasSubscribers &&
         (previous === "ready" || status === "close")

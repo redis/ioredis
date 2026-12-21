@@ -263,6 +263,34 @@ describe("OpenTelemetry default metrics", () => {
     });
   }
 
+  it("reports WRONGTYPE once with a custom diagnosticRef command", async () => {
+    const add = sinon.spy();
+    enableErrors(add);
+    new MockServer(32131, ([cmd]) => {
+      if (cmd === "lpush") return new Error("WRONGTYPE invalid value");
+      if (cmd === "eval") return 1;
+    });
+    const redis = new copy.Redis(32131);
+    try {
+      await redis.set("key", "value");
+      redis.defineCommand("diagnosticRef", {
+        numberOfKeys: 0,
+        lua: "return 1",
+      });
+      await assert.rejects(redis.lpush("key", "item"), /WRONGTYPE/);
+      const scripted = redis as RedisClient & {
+        diagnosticRef(): Promise<number>;
+      };
+      expect(await scripted.diagnosticRef()).to.equal(1);
+      sinon.assert.calledOnce(add);
+      expect(add.firstCall.args[1]["db.response.status_code"]).to.equal(
+        "WRONGTYPE"
+      );
+    } finally {
+      redis.disconnect();
+    }
+  });
+
   for (const synchronous of [true, false]) {
     it(`attributes a ${
       synchronous ? "synchronous" : "rejected"
@@ -544,7 +572,7 @@ describe("OpenTelemetry default metrics", () => {
     }
   });
 
-  it("attributes an unavailable subscriber role to the logical Cluster", async () => {
+  it("attributes an unavailable subscriber role to the Cluster even with a diagnosticRef command", async () => {
     const add = sinon.spy();
     enableErrors(add);
     const host = "127.0.0.1";
@@ -557,6 +585,10 @@ describe("OpenTelemetry default metrics", () => {
     });
     try {
       await once(cluster, "ready");
+      cluster.defineCommand("diagnosticRef", {
+        numberOfKeys: 0,
+        lua: "return 1",
+      });
       await assert.rejects(cluster.subscribe("channel"), /No node matching/);
       sinon.assert.calledOnce(add);
       expect(add.firstCall.args[1]).to.include({ component: "cart" });

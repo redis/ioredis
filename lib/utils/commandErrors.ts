@@ -13,6 +13,7 @@ import { clientId, DiagnosticEvents, errorChannel } from "./diagnostics";
 
 // Commands may outlive the connection that sent them. Share one weak reference
 // per client and leave the command's promise and retry wrappers untouched.
+const diagnosticRef = Symbol("diagnosticRef");
 const owner = Symbol("diagnosticOwner");
 const failureDb = Symbol("failureDb");
 type OwnedCommand = Respondable & {
@@ -29,9 +30,10 @@ export function rejectCommand(item: CommandItem, error: Error) {
 
 export function setCommandOwner(
   command: OwnedCommand,
-  client: WeakRef<DiagnosticClient>
+  client: DiagnosticClient & { [diagnosticRef]?: WeakRef<DiagnosticClient> }
 ) {
-  command[owner] = client;
+  client[diagnosticRef] ??= new WeakRef(client);
+  command[owner] = client[diagnosticRef];
 }
 
 const network = new Set([

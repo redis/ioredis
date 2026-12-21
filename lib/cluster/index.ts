@@ -128,7 +128,6 @@ class Cluster<
    */
   isCluster = true;
 
-  private diagnosticRef?: WeakRef<this>;
   private startupNodes: (string | number | object)[];
   private connectionPool: ConnectionPool;
   private manuallyClosing: boolean;
@@ -1135,7 +1134,7 @@ class Cluster<
   // previous attempt reached a node. Redis takes ownership when sent.
   private ownLocalCommand(command: Command): void {
     if (errorChannel.hasSubscribers && !command.isSettled) {
-      setCommandOwner(command, (this.diagnosticRef ??= new WeakRef(this)));
+      setCommandOwner(command, this);
     }
   }
 
