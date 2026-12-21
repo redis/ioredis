@@ -334,16 +334,36 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       };
 
       const _this = this;
+      const connectionEpoch = _this.connectionEpoch;
       asCallback(
         this.connector.connect(function (type, err) {
           _this.silentEmit(type, err);
         }) as Promise<NetStream>,
         function (err: Error | null, stream?: NetStream) {
+          const isStaleConnection =
+            _this.connectionEpoch !== connectionEpoch ||
+            _this.status !== "connecting";
+          if (isStaleConnection) {
+            if (stream && !stream.destroyed) {
+              stream.destroy();
+            }
+            if (err) {
+              reject(err);
+            } else {
+              reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+            }
+            return;
+          }
           if (err) {
             _this.flushQueue(err);
             _this.silentEmit("error", err);
             reject(err);
-            _this.setStatus("end");
+            // A synchronous disconnect() may have already ended the
+            // client while the connection attempt was still pending;
+            // avoid emitting a second "end" event in that case.
+            if (_this.status !== "end") {
+              _this.setStatus("end");
+            }
             return;
           }
           let CONNECT_EVENT = options.tls ? "secureConnect" : "connect";
@@ -418,7 +438,15 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
                 eventHandler.errorHandler(_this)(firstError);
               });
             }
-            process.nextTick(eventHandler.closeHandler(_this));
+            process.nextTick(function () {
+              if (_this.connectionEpoch !== connectionEpoch) {
+                debug(
+                  "ignore stale close handler from a superseded connection",
+                );
+                return;
+              }
+              eventHandler.closeHandler(_this)();
+            });
           } else {
             process.nextTick(
               eventHandler.connectHandler(_this, () =>
@@ -428,7 +456,19 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           }
           if (!stream.destroyed) {
             stream.once("error", eventHandler.errorHandler(_this));
-            stream.once("close", eventHandler.closeHandler(_this));
+            stream.once("close", function () {
+              // A stream destroyed by a previous disconnect() may still have
+              // its close event queued when an immediate connect() already
+              // started a newer attempt. Close events from such superseded
+              // streams must be ignored; otherwise the stale handler would
+              // treat the live attempt as crashed and schedule a reconnect
+              // over it.
+              if (_this.connectionEpoch !== connectionEpoch) {
+                debug("ignore close event from a superseded stream");
+                return;
+              }
+              eventHandler.closeHandler(_this)();
+            });
           }
 
           const connectionReadyHandler = function () {
@@ -471,6 +511,31 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       eventHandler.closeHandler(this)();
     } else {
       this.connector.disconnect();
+      // When disconnecting before a stream exists, while a previous
+      // (already closed) stream is still referenced during a retry, or
+      // while waiting to reconnect, no stream event will ever fire to
+      // flush the pending queues. Commands stranded in the offline queue
+      // would keep their armed commandTimeout timers, which later reject
+      // with "Command timed out" even though the commands were never sent.
+      if (
+        !reconnect &&
+        this.status !== "end" &&
+        (!this.stream ||
+          this.stream.destroyed ||
+          this.status === "reconnecting")
+      ) {
+        // Settle the client immediately, like closeHandler's manual-close
+        // path does. Going straight to "end" (instead of re-running the
+        // close handler) also avoids emitting a second "close" event for a
+        // connection that was already closed when the client started
+        // waiting to reconnect.
+        if (this.socketTimeoutTimer !== undefined) {
+          clearTimeout(this.socketTimeoutTimer);
+          this.socketTimeoutTimer = undefined;
+        }
+        this.setStatus("end");
+        this.flushQueue(new Error(CONNECTION_CLOSED_ERROR_MSG));
+      }
     }
   }
 
