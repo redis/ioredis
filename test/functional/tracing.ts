@@ -412,6 +412,19 @@ describeOrSkip("tracing", function () {
       ]);
     });
 
+    it("should keep key but redact the compared value for DELEX", function () {
+      expect(sanitizeArgs("delex", ["mykey", "IFEQ", "secret"])).to.eql([
+        "mykey",
+        "?",
+        "?",
+      ]);
+      expect(sanitizeArgs("DELEX", ["mykey", "IFNE", "secret"])).to.eql([
+        "mykey",
+        "?",
+        "?",
+      ]);
+    });
+
     it("should keep key but redact values for LPUSH with multiple elements", function () {
       expect(sanitizeArgs("lpush", ["mylist", "a", "b", "c"])).to.eql([
         "mylist",
