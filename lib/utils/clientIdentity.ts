@@ -19,14 +19,23 @@ export class ClientIdentity {
   }
 }
 
+// A host option may contain a misplaced URL or userinfo. Drop it as a whole.
+export function telemetryHost(host?: string): string | undefined {
+  return typeof host === "string" && !/[@/?#]/.test(host) ? host : undefined;
+}
+
+function endpoint(host?: string, port?: number): string {
+  return `${telemetryHost(host) ?? "unknown"}:${port ?? "unknown"}`;
+}
+
 export function clusterId(nodes: RedisOptions[]): string {
-  return identity(nodes.map(({ host, port }) => `${host}:${port}`).join(","));
+  return identity(
+    nodes.map(({ host, port }) => endpoint(host, port)).join(",")
+  );
 }
 
 export function poolName(host?: string, port?: number, db?: number): string {
-  return identity(
-    `${host ?? "unknown"}:${port ?? "unknown"}/${db ?? "unknown"}`
-  );
+  return identity(`${endpoint(host, port)}/${db ?? "unknown"}`);
 }
 
 function identity(prefix: string): string {

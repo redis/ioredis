@@ -1,7 +1,12 @@
 import type Redis from "./Redis";
 import type Cluster from "./cluster";
 import type { ClientMetricConfig } from "./metrics";
-import { ClientIdentity, clusterId, poolName } from "./utils/clientIdentity";
+import {
+  ClientIdentity,
+  clusterId,
+  poolName,
+  telemetryHost,
+} from "./utils/clientIdentity";
 import { clientId } from "./utils/diagnostics";
 
 type LogicalClient = Pick<Cluster, "isCluster" | "options" | "status">;
@@ -91,7 +96,7 @@ export default class ClientRegistry {
       };
     }
     const { options, stream } = client;
-    const host = stream?.remoteAddress;
+    const host = telemetryHost(stream?.remoteAddress);
     const port = stream?.remotePort;
     const identity = this.identities.get(options);
     identity.pool ??= poolName(host, port, options.db);

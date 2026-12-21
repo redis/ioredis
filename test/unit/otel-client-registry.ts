@@ -45,6 +45,65 @@ describe("OpenTelemetry client registry", () => {
     expect(registry.getAttributes(clientId(redis))).to.be.undefined;
   });
 
+  it("excludes URLs and credentials supplied as pool hosts", async () => {
+    for (const host of [
+      "redis://user:M02_SECRET@cache.invalid:1234",
+      "user:M02_SECRET@cache.invalid",
+      "rediss://cache.invalid:1234",
+    ]) {
+      const redis = new Redis({ host, lazyConnect: true });
+      const { identity } = registry.getAttributes(clientId(redis));
+      await disconnect(redis);
+      expect(redis.options.host).to.equal(host);
+      expect(identity.pool).to.match(/^unknown:6379\/0-[a-f0-9]{8}$/);
+    }
+  });
+
+  it("keeps the IPv6 host, port and database from a Redis URL", async () => {
+    const redis = new Redis("redis://user:M02_SECRET@[2001:db8::1]:6380/2", {
+      lazyConnect: true,
+    });
+    const { identity } = registry.getAttributes(clientId(redis));
+    await disconnect(redis);
+    expect(identity.pool).to.match(/^2001:db8::1:6380\/2-[a-f0-9]{8}$/);
+  });
+
+  it("replaces only unsafe seeds in an inherited Cluster parent ID", async () => {
+    const nodes = [
+      { host: "cache.invalid", port: 7000 },
+      { host: "user:M02_SECRET@cache.invalid", port: 7001 },
+    ];
+    const cluster = new Cluster(nodes, { lazyConnect: true });
+    const child = new Redis({ ...nodes[0], lazyConnect: true });
+    registry.setClusterParent(cluster.options, nodes);
+    registry.inheritParent(cluster.options, child.options);
+    const { identity } = registry.getAttributes(clientId(child));
+    await Promise.all([disconnect(child), disconnect(cluster)]);
+    expect(identity.parentId).to.match(
+      /^cache\.invalid:7000,unknown:7001-[a-f0-9]{8}$/
+    );
+  });
+
+  it("omits unsafe Sentinel and data connection addresses", async () => {
+    const redis = new Redis({
+      sentinels: [
+        { host: "rediss://user:M02_SECRET@seed.invalid", port: 26379 },
+      ],
+      name: "master",
+      lazyConnect: true,
+    });
+    redis.stream = {
+      remoteAddress: "cache.invalid?password=M02_SECRET",
+      remotePort: 6380,
+    } as Redis["stream"];
+    const { identity, host, port } = registry.getAttributes(clientId(redis));
+    await disconnect(redis);
+    expect(host).to.be.undefined;
+    expect(port).to.equal(6380);
+    expect(identity.parentId).to.match(/^unknown:26379\/unknown-[a-f0-9]{8}$/);
+    expect(identity.pool).to.match(/^unknown:6380\/0-[a-f0-9]{8}$/);
+  });
+
   for (const code of ["ENOTFOUND", "ECONNREFUSED"]) {
     it(`resolves an automatic connection during ${code} and removes it at end`, async () => {
       const error = Object.assign(new Error(code), { code });
