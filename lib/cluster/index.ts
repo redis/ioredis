@@ -1067,13 +1067,22 @@ class Cluster<
       ttl.value -= 1;
     }
     const attempt = this.options.maxRedirections - ttl.value + 1;
+    const retryClusterDown = this.options.retryDelayOnClusterDown > 0;
+    const retryFailover =
+      error.message === CONNECTION_CLOSED_ERROR_MSG &&
+      this.options.retryDelayOnFailover > 0 &&
+      this.status === "ready";
     if (ttl.value <= 0) {
       // A zero limit wraps even an ordinary first failure as exhausted.
       if (handlers.reportError) {
+        const [code] = error.message.split(" ", 1);
         const retrySequence =
           attempt > 1 ||
-          /^(MOVED|ASK|TRYAGAIN|CLUSTERDOWN)( |$)/.test(error.message) ||
-          error.message === CONNECTION_CLOSED_ERROR_MSG;
+          code === "MOVED" ||
+          code === "ASK" ||
+          code === "TRYAGAIN" ||
+          (code === "CLUSTERDOWN" && retryClusterDown) ||
+          retryFailover;
         handlers.reportError(false, retrySequence ? attempt : 0);
       }
       handlers.maxRedirections(
@@ -1090,6 +1099,7 @@ class Cluster<
       // Array.prototype and pollute it globally. See
       // https://hackerone.com/reports/3761875
       if (!Number.isInteger(slot) || slot < 0 || slot >= 16384) {
+        handlers.reportError?.(false, 0);
         handlers.defaults();
         return;
       }
@@ -1112,20 +1122,13 @@ class Cluster<
       this.delayQueue.push("tryagain", handlers.tryagain, {
         timeout: this.options.retryDelayOnTryAgain,
       });
-    } else if (
-      errv[0] === "CLUSTERDOWN" &&
-      this.options.retryDelayOnClusterDown > 0
-    ) {
+    } else if (errv[0] === "CLUSTERDOWN" && retryClusterDown) {
       handlers.reportError?.(true, attempt);
       this.delayQueue.push("clusterdown", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnClusterDown,
         callback: this.refreshSlotsCache.bind(this),
       });
-    } else if (
-      error.message === CONNECTION_CLOSED_ERROR_MSG &&
-      this.options.retryDelayOnFailover > 0 &&
-      this.status === "ready"
-    ) {
+    } else if (retryFailover) {
       handlers.reportError?.(true, attempt);
       this.delayQueue.push("failover", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnFailover,

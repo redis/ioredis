@@ -1108,10 +1108,10 @@ with the script body. A single operation can also produce several events.
 Cluster retries for `MOVED`, `ASK`, `TRYAGAIN` and `CLUSTERDOWN` include
 `redis.client.operation.retry_attempts` starting at 1. Retried failures have
 `redis.client.errors.internal=true`. On exhaustion, the final failure has
-`false` and retains the original server error code. A mixed Cluster pipeline
-that returns a `MOVED` or `ASK` error without retrying it counts that failure
-once, with `internal=false` and no retry attribute. Direct Redis connections
-omit these redirects. Ordinary errors omit the retry attribute.
+`false` and retains the original server error code. If a successful write or
+different errors prevent replay of a Cluster pipeline, each remaining `MOVED`
+or `ASK` counts once with `internal=false` and no retry attribute. Direct
+Redis connections omit these redirects. Ordinary errors omit the retry attribute.
 Only recognized Redis error codes appear in
 `db.response.status_code` so custom error text cannot create unbounded labels.
 

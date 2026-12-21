@@ -645,6 +645,7 @@ describe("OpenTelemetry default metrics", () => {
   const retried = [true, 1];
   for (const [code, outcome, expected] of [
     ["WRONGTYPE", "zero limit", [[false, undefined]]],
+    ["CLUSTERDOWN", "zero limit", [[false, undefined]]],
     ["TRYAGAIN", "retry", [retried]],
     ["CLUSTERDOWN", "retry", [retried]],
     ["CLUSTERDOWN", "surface", [[false, undefined]]],
@@ -674,7 +675,8 @@ describe("OpenTelemetry default metrics", () => {
         enableReadyCheck: false,
         maxRedirections: outcome === "zero limit" ? 0 : 1,
         retryDelayOnTryAgain: 1,
-        retryDelayOnClusterDown: outcome === "surface" ? 0 : 1,
+        retryDelayOnClusterDown:
+          outcome === "surface" || outcome === "zero limit" ? 0 : 1,
       });
       try {
         if (outcome === "pipeline") {
@@ -784,24 +786,29 @@ describe("OpenTelemetry default metrics", () => {
     });
   }
 
-  for (const [code, retry] of [
-    ["MOVED", false],
-    ["ASK", false],
-    ["MOVED", true],
+  for (const [code, outcome] of [
+    ["MOVED", "terminal"],
+    ["ASK", "terminal"],
+    ["MOVED", "retry"],
+    ["MOVED", "invalid slot"],
+    ["ASK", "exhausted batch"],
   ] as const) {
-    it(`counts a mixed pipeline ${code} once (retry=${retry})`, async () => {
+    it(`counts a mixed pipeline ${code} once (${outcome})`, async () => {
       const add = sinon.spy();
       enableErrors(add);
       const host = "127.0.0.1";
       const port = 32133;
-      const redirect = `${code} 12182 ${host}:32134`;
+      const retry = outcome === "retry";
+      const slot = outcome === "invalid slot" ? 16384 : 12182;
+      const redirect = `${code} ${slot} ${host}:32134`;
       const slots = [
         [0, 12182, [host, port]],
         [12183, 16383, [host, 32134]],
       ];
       new MockServer(
         port,
-        ([cmd]) => {
+        ([cmd, key]) => {
+          if (cmd === "get" && key === "bar") return "value";
           if (cmd === "get") return new Error(redirect);
         },
         slots
@@ -815,17 +822,22 @@ describe("OpenTelemetry default metrics", () => {
       );
       const cluster = new copy.Cluster([{ host, port }], {
         enableReadyCheck: false,
-        maxRedirections: retry ? 1 : 0,
+        maxRedirections: retry || outcome === "invalid slot" ? 1 : 0,
       });
       try {
-        const result = await cluster
-          .pipeline()
-          .get("foo")
-          .set("foo", "bar")
-          .exec();
-        if (retry) expect(result[0]).to.eql([null, "value"]);
-        else expect(result[0][0].message).to.equal(redirect);
-        expect(result[1]).to.eql([null, "OK"]);
+        if (outcome === "exhausted batch") {
+          // A successful read allows the router to handle the whole batch.
+          await cluster.pipeline().get("bar").get("foo").exec();
+        } else {
+          const result = await cluster
+            .pipeline()
+            .get("foo")
+            .set("foo", "bar")
+            .exec();
+          if (retry) expect(result[0]).to.eql([null, "value"]);
+          else expect(result[0][0].message).to.equal(redirect);
+          expect(result[1]).to.eql([null, "OK"]);
+        }
         sinon.assert.calledOnce(add);
         const labels = add.firstCall.args[1];
         expect(labels).to.include({
@@ -837,7 +849,7 @@ describe("OpenTelemetry default metrics", () => {
           "error.type": "SimpleError",
         });
         expect(labels["redis.client.operation.retry_attempts"]).to.equal(
-          retry ? 1 : undefined
+          retry || outcome === "exhausted batch" ? 1 : undefined
         );
       } finally {
         cluster.disconnect();

@@ -148,8 +148,8 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       return;
     }
 
+    let retriable = true;
     if (this.isCluster) {
-      let retriable = true;
       let commonError: Error;
       let failedCommand: Command;
       for (let i = 0; i < this._result.length; ++i) {
@@ -274,7 +274,8 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       if (error && errorChannel.hasSubscribers) {
         const command = this._queue[i + ignoredCount];
         if (!isTransactionCommand(command)) {
-          const clusterAttempt = this.isCluster ? 0 : undefined;
+          // Only batches ineligible for replay bypass the Cluster router.
+          const clusterAttempt = this.isCluster && !retriable ? 0 : undefined;
           reportCommandError(command, error, false, clusterAttempt);
         }
       }
