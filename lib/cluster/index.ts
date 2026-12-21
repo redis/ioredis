@@ -777,6 +777,12 @@ class Cluster<
     tryConnection();
 
     function tryConnection(random?: boolean, asking?: string) {
+      // A delayed retry (TRYAGAIN, CLUSTERDOWN, failover, MOVED) can run after
+      // the command timed out and its caller already got the error. Sending it
+      // now would run a command the caller was told had failed.
+      if (_this.shouldSkipSettledCommand(command, stream)) {
+        return;
+      }
       if (_this.status === "end") {
         command.reject(new AbortError("Cluster is ended."));
         return;
@@ -1220,17 +1226,33 @@ class Cluster<
         // of its batch from being written while their replies are expected.
         // Without a commandTimeout no deadline is armed here, so replay stays
         // as it is with the option off.
-        if (
-          this.options.commandTimeoutIncludesOfflineQueue &&
-          typeof this.options.redisOptions?.commandTimeout === "number" &&
-          !item.stream &&
-          item.command.isSettled
-        ) {
+        if (this.shouldSkipSettledCommand(item.command, item.stream)) {
           continue;
         }
         this.sendCommand(item.command, item.stream, item.node);
       }
     }
+  }
+
+  /**
+   * Whether a command that already settled must not be sent anymore. With
+   * commandTimeoutIncludesOfflineQueue and a numeric commandTimeout, a command
+   * that timed out has been rejected, so replaying it from the offline queue
+   * or from a delayed retry would run it after the caller got the error.
+   * Pipelined commands (with a stream) are never skipped: dropping one would
+   * keep the rest of its batch from being written while their replies are
+   * expected. Without the option or a commandTimeout, nothing changes.
+   */
+  private shouldSkipSettledCommand(
+    command: Command,
+    stream?: WriteableStream
+  ): boolean {
+    return (
+      Boolean(this.options.commandTimeoutIncludesOfflineQueue) &&
+      typeof this.options.redisOptions?.commandTimeout === "number" &&
+      !stream &&
+      command.isSettled
+    );
   }
 
   private natMapper(nodeKey: NodeKey | RedisOptions): RedisOptions {
