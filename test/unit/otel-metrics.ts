@@ -644,6 +644,7 @@ describe("OpenTelemetry default metrics", () => {
 
   const retried = [true, 1];
   for (const [code, outcome, expected] of [
+    ["WRONGTYPE", "zero limit", [[false, undefined]]],
     ["TRYAGAIN", "retry", [retried]],
     ["CLUSTERDOWN", "retry", [retried]],
     ["CLUSTERDOWN", "surface", [[false, undefined]]],
@@ -671,7 +672,7 @@ describe("OpenTelemetry default metrics", () => {
       );
       const cluster = new copy.Cluster([{ host, port }], {
         enableReadyCheck: false,
-        maxRedirections: 1,
+        maxRedirections: outcome === "zero limit" ? 0 : 1,
         retryDelayOnTryAgain: 1,
         retryDelayOnClusterDown: outcome === "surface" ? 0 : 1,
       });
@@ -691,10 +692,11 @@ describe("OpenTelemetry default metrics", () => {
         } else {
           await assert.rejects(
             cluster.get("foo"),
-            /Too many Cluster redirections.*TRYAGAIN/
+            new RegExp(`Too many Cluster redirections.*${code}`)
           );
         }
-        expect(gets).to.equal(outcome === "surface" ? 1 : batchSize * 2);
+        const retriedBatch = outcome !== "surface" && outcome !== "zero limit";
+        expect(gets).to.equal(retriedBatch ? batchSize * 2 : 1);
         expect(
           add.args.map(([, a]) => [
             a["redis.client.errors.internal"],

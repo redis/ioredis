@@ -1068,8 +1068,14 @@ class Cluster<
     }
     const attempt = this.options.maxRedirections - ttl.value + 1;
     if (ttl.value <= 0) {
-      // Preserve the original reply before the application sees the wrapper.
-      handlers.reportError?.(false, attempt);
+      // A zero limit wraps even an ordinary first failure as exhausted.
+      if (handlers.reportError) {
+        const retrySequence =
+          attempt > 1 ||
+          /^(MOVED|ASK|TRYAGAIN|CLUSTERDOWN)( |$)/.test(error.message) ||
+          error.message === CONNECTION_CLOSED_ERROR_MSG;
+        handlers.reportError(false, retrySequence ? attempt : 0);
+      }
       handlers.maxRedirections(
         new Error("Too many Cluster redirections. Last error: " + error)
       );
