@@ -204,5 +204,39 @@ PROTOCOLS.forEach((protocol, index) => {
         "app:news",
       ]);
     });
+
+    it("waits for every acknowledgement of a SUBSCRIBE resent after a partial one", async () => {
+      let dropped = false;
+      const server = new MockServer(basePort + 5, (argv, socket, flags) => {
+        if (argv[0] !== "subscribe") {
+          return argv[0] === "ping" ? "PONG" : "OK";
+        }
+        flags.hang = true;
+        if (!dropped) {
+          dropped = true;
+          server.write(socket, pubSubReply(protocol, "subscribe", "a", 1));
+          socket.end();
+          return;
+        }
+        argv.slice(1).forEach((channel, i) => {
+          server.write(
+            socket,
+            pubSubReply(protocol, "subscribe", channel, i + 1)
+          );
+        });
+      });
+      const redis = client(basePort + 5);
+      try {
+        await redis.connect();
+
+        const subscribed = redis.subscribe("a", "b");
+        await new Promise((resolve) => redis.once("close", resolve));
+        const ping = redis.ping();
+
+        expect(await Promise.all([subscribed, ping])).to.eql([2, "PONG"]);
+      } finally {
+        redis.disconnect();
+      }
+    });
   });
 });

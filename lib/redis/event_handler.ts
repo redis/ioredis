@@ -7,7 +7,7 @@ import { MaxRetriesPerRequestError } from "../errors";
 import { CommandItem, Respondable } from "../types";
 import { Debug, noop, CONNECTION_CLOSED_ERROR_MSG } from "../utils";
 import { PACKAGE_VERSION } from "../utils/version";
-import DataHandler from "../DataHandler";
+import DataHandler, { resetRemainingReplies } from "../DataHandler";
 import { getHimportBinding } from "../himport/HimportCoordinator";
 import { getMaintNotificationsHandshakeCommand } from "../maintNotifications";
 
@@ -380,6 +380,7 @@ export function closeHandler(self) {
 
     if (self.commandQueue.length) {
       abortIncompletePipelines(self.commandQueue);
+      resetRemainingReplies(self.commandQueue);
     }
     if (self.offlineQueue.length) {
       abortTransactionFragments(self.offlineQueue);
