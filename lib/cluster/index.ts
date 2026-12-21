@@ -146,6 +146,12 @@ class Cluster<
   private connectionEpoch = 0;
 
   /**
+   * Whether the latest connect() has not processed its startup nodes yet.
+   * The connection pool stays empty until then.
+   */
+  private resolvingStartupNodes = false;
+
+  /**
    * Creates an instance of Cluster.
    */
   //TODO: Add an option that enables or disables sharded PubSub
@@ -327,6 +333,7 @@ class Cluster<
 
       const epoch = ++this.connectionEpoch;
       this.setStatus("connecting");
+      this.resolvingStartupNodes = true;
 
       this.resolveStartupNodeHostnames()
         .then((nodes) => {
@@ -343,6 +350,7 @@ class Cluster<
             );
             return;
           }
+          this.resolvingStartupNodes = false;
           if (this.status !== "connecting") {
             debug(
               "discard connecting after resolving startup nodes because the status changed to %s",
@@ -435,6 +443,9 @@ class Cluster<
           }
         })
         .catch((err) => {
+          if (this.connectionEpoch === epoch) {
+            this.resolvingStartupNodes = false;
+          }
           this.setStatus("close");
           this.handleCloseEvent(err);
           this.invokeReadyDelayedCallbacks(err);
@@ -472,6 +483,14 @@ class Cluster<
       this.handleCloseEvent();
     } else {
       this.connectionPool.reset([]);
+      // While connect() is still processing its startup nodes, the cluster
+      // ends only once the lookup returns. Nothing that waits can be served
+      // by then, so fail it now instead of leaving it pending until then.
+      if (!reconnect && this.resolvingStartupNodes) {
+        const error = new Error("None of startup nodes is available");
+        this.invokeReadyDelayedCallbacks(error);
+        this.flushQueue(error);
+      }
     }
   }
 
