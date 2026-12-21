@@ -12,6 +12,10 @@ export type {
   MigratedNotification,
   MigratingNotification,
   MovingNotification,
+  SlotMove,
+  SlotRange,
+  SlotsMigratedNotification,
+  SlotsMigratingNotification,
 } from "./types";
 
 export type MaintNotifications = "auto" | "enabled" | "disabled";
