@@ -384,6 +384,60 @@ describe("sentinel", () => {
       });
     });
 
+    it("should report the resolved master address in tracing contexts", async () => {
+      const dc = await import("node:diagnostics_channel");
+      const sentinel = new MockServer(27379, (argv) => {
+        if (argv[0] === "sentinel" && argv[1] === "get-master-addr-by-name") {
+          return ["127.0.0.1", "17380"];
+        }
+      });
+      const master = new MockServer(17380, (argv) => {
+        if (argv[0] === "ping") {
+          return MockServer.raw("+PONG\r\n");
+        }
+      });
+
+      const contexts: any[] = [];
+      const onStart = (ctx: any) => contexts.push(ctx);
+      dc.subscribe("tracing:ioredis:command:start", onStart);
+      dc.subscribe("tracing:ioredis:connect:asyncEnd", onStart);
+
+      const redis = new Redis({
+        sentinels: [{ host: "127.0.0.1", port: 27379 }],
+        name: "master",
+        enableReadyCheck: false,
+      });
+
+      try {
+        await redis.ping();
+        const pingContexts = contexts.filter((ctx) => ctx.command === "ping");
+        expect(pingContexts.length).to.be.greaterThan(0);
+        for (const ctx of pingContexts) {
+          expect(ctx.serverAddress).to.eql("127.0.0.1");
+          expect(ctx.serverPort).to.eql(17380);
+        }
+        // The connection to the sentinel itself reports the sentinel
+        // address; the main connection must report the resolved master.
+        const connectContexts = contexts.filter(
+          (ctx) => ctx.connectionEpoch !== undefined
+        );
+        expect(
+          connectContexts.some(
+            (ctx) =>
+              ctx.serverAddress === "127.0.0.1" && ctx.serverPort === 17380
+          )
+        ).to.eql(true);
+      } finally {
+        dc.unsubscribe("tracing:ioredis:command:start", onStart);
+        dc.unsubscribe("tracing:ioredis:connect:asyncEnd", onStart);
+        redis.disconnect();
+        await Promise.all([
+          sentinel.disconnectPromise(),
+          master.disconnectPromise(),
+        ]);
+      }
+    });
+
     it("should reject when sentinel is rejected", (done) => {
       const sentinel = new MockServer(27379, (argv) => {
         if (argv[0] === "sentinel" && argv[1] === "get-master-addr-by-name") {

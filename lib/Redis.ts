@@ -282,22 +282,24 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * if the connection fails, times out, or if Redis is already connecting/connected.
    */
   connect(callback?: Callback<void>): Promise<void> {
+    const { address, port } = this._getServerAddress();
+    const context = {
+      serverAddress: address,
+      serverPort: port,
+      connectionEpoch: this.connectionEpoch,
+    };
     const promise = traceConnect(
-      () => this._connect(),
-      () => {
-        const { address, port } = this._getServerAddress();
-        return {
-          serverAddress: address,
-          serverPort: port,
-          connectionEpoch: this.connectionEpoch,
-        };
-      }
+      () => this._connect(context),
+      () => context
     );
 
     return asCallback(promise, callback);
   }
 
-  private _connect(): Promise<void> {
+  private _connect(context?: {
+    serverAddress: string;
+    serverPort: number | undefined;
+  }): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       if (
         this.status === "connecting" ||
@@ -433,6 +435,14 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
 
           const connectionReadyHandler = function () {
             _this.removeListener("close", connectionCloseHandler);
+            if (context) {
+              // The master address is only known once Sentinel resolution
+              // has happened, so refresh the trace context before resolving
+              // for connect:asyncEnd subscribers.
+              const { address, port } = _this._getServerAddress();
+              context.serverAddress = address;
+              context.serverPort = port;
+            }
             resolve();
           };
           var connectionCloseHandler = function () {
@@ -1386,6 +1396,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * @ignore
    */
   _getServerAddress(): { address: string; port: number | undefined } {
+    if (this.connector instanceof SentinelConnector) {
+      const resolved = this.connector.getResolvedAddress();
+      if (resolved) {
+        return { address: resolved.host, port: resolved.port };
+      }
+    }
     if ("path" in this.options && this.options.path) {
       return { address: this.options.path, port: undefined };
     }

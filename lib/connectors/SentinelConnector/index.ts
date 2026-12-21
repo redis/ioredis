@@ -85,6 +85,7 @@ export default class SentinelConnector extends AbstractConnector {
   private retryAttempts: number;
   private failoverDetector: FailoverDetector | null = null;
   private resolvedRole?: "master" | "slave";
+  private resolvedAddress?: { host: string; port: number };
 
   constructor(protected options: SentinelConnectionOptions) {
     super(options.disconnectTimeout);
@@ -109,6 +110,10 @@ export default class SentinelConnector extends AbstractConnector {
       debug("role invalid, expected %s, but got %s", expectedRole, info.role);
     }
     return roleMatches;
+  }
+
+  getResolvedAddress(): { host: string; port: number } | undefined {
+    return this.resolvedAddress;
   }
 
   disconnect(): void {
@@ -226,6 +231,7 @@ export default class SentinelConnector extends AbstractConnector {
         }
 
         this.resolvedRole = role;
+        this.resolvedAddress = { host: address.host, port: address.port };
         this.stream.once("error", (err) => {
           this.firstError = err;
         });
