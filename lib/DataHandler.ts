@@ -16,7 +16,7 @@ import {
   parseMaintenanceNotification,
   type MaintenanceNotification,
 } from "./maintNotifications";
-import { createDiagnosticChannel } from "./utils/diagnostics";
+import { clientId, maintenanceChannel } from "./utils/diagnostics";
 
 const debug = Debug("dataHandler");
 
@@ -25,7 +25,6 @@ const debug = Debug("dataHandler");
  * this internal drain signal from becoming an accidental public event.
  */
 export const COMMAND_QUEUE_DRAINED = Symbol("ioredis:commandQueueDrained");
-const maintenanceChannel = createDiagnosticChannel("ioredis:maintenance");
 
 type ReplyData = null | boolean | string | Buffer | number | Array<ReplyData>;
 
@@ -307,7 +306,13 @@ export default class DataHandler {
   private handleMaintenanceNotification(
     notification: MaintenanceNotification
   ): void {
-    maintenanceChannel.publish(notification);
+    if (maintenanceChannel.hasSubscribers) {
+      // Preserve the enumerable shape of the existing maintenance payload.
+      Object.defineProperty(notification, "clientId", {
+        value: clientId(this.redis),
+      });
+      maintenanceChannel.publish(notification);
+    }
 
     const handler = this.onMaintenanceNotification;
     if (!handler) {

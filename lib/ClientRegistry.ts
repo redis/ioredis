@@ -1,90 +1,106 @@
 import type Redis from "./Redis";
-import type { ClientMetricConfig } from "./opentelemetry";
+import type Cluster from "./cluster";
+import type { ClientMetricConfig } from "./metrics";
+import { ClientIdentity, clusterId, poolName } from "./utils/clientIdentity";
+import { clientId } from "./utils/diagnostics";
 
-interface ClientEndpoint {
+type LogicalClient = Pick<Cluster, "isCluster" | "options" | "status">;
+export type DiagnosticClient =
+  | Pick<Redis, "isCluster" | "options" | "status" | "condition" | "stream">
+  | LogicalClient;
+
+export interface ClientAttributes extends ClientMetricConfig {
+  identity?: Readonly<ClientIdentity>;
   host?: string;
   port?: number;
   db?: number;
 }
 
-interface ParentIdentity {
-  readonly prefix: string;
-}
-
-interface ClientMetricsHandle {
-  readonly initial: ClientEndpoint;
-  isConnected(): boolean;
-  getAttributes(): ClientEndpoint &
-    ClientMetricConfig & { parent?: ParentIdentity };
-}
-
-function createHandle(
-  client: Redis,
-  parents: WeakMap<object, ParentIdentity>
-): ClientMetricsHandle {
-  const { options, stream } = client;
-  const tcp = options.path ? undefined : options;
-  return {
-    initial: {
-      host: options.sentinels ? stream.remoteAddress : tcp?.host,
-      port: options.sentinels ? stream.remotePort : tcp?.port,
-      db: options.db,
-    },
-    isConnected() {
-      // MONITOR changes the runtime status after ready on the same socket.
-      const status: string = client.status;
-      return status === "ready" || status === "monitoring";
-    },
-    getAttributes() {
-      return {
-        host: client.stream?.remoteAddress,
-        port: client.stream?.remotePort,
-        db: client.condition?.select ?? client.options.db,
-        parent: parents.get(client.options),
-        customAttributes: client.options.metrics?.customAttributes,
-      };
-    },
-  };
+function isCluster(client: DiagnosticClient): client is LogicalClient {
+  return client.isCluster === true;
 }
 
 /** @internal */
 export default class ClientRegistry {
-  // Share a parent identity without retaining the topology or its connections.
-  readonly parents = new WeakMap<object, ParentIdentity>();
+  private readonly clients = new Map<number, WeakRef<DiagnosticClient>>();
+  // Each client owns its options. Identity survives end without retaining the client.
+  private readonly identities = new WeakMap<object, ClientIdentity>();
+  // Lazy clients may never reach end, even when no gauge is collecting.
+  private readonly abandoned = new FinalizationRegistry<number>((id) => {
+    this.clients.delete(id);
+  });
 
-  // A live client keeps its handle across sessions. The iterable index must
-  // not keep an abandoned client alive through the handle's closures.
-  private readonly handles = new WeakMap<
-    Redis,
-    { handle: ClientMetricsHandle; ref: WeakRef<ClientMetricsHandle> }
-  >();
-  private readonly members = new Set<WeakRef<ClientMetricsHandle>>();
+  register(client: DiagnosticClient): void {
+    const id = clientId(client);
+    if (this.clients.has(id)) return;
+    if (!this.identities.has(client.options)) {
+      this.identities.set(
+        client.options,
+        new ClientIdentity(isCluster(client) ? undefined : client.options)
+      );
+    }
+    this.clients.set(id, new WeakRef(client));
+    this.abandoned.register(client, id, client);
+  }
+
+  unregister(client: DiagnosticClient): void {
+    this.clients.delete(clientId(client));
+    this.abandoned.unregister(client);
+  }
+
+  setClusterParent(options: object, nodes: Redis["options"][]): void {
+    const identity = this.identities.get(options);
+    if (identity) identity.parentId ??= clusterId(nodes);
+  }
 
   inheritParent(source: object, child: object): void {
-    const parent = this.parents.get(source);
-    if (parent) this.parents.set(child, parent);
+    const identity = this.identities.get(child);
+    if (identity) identity.parentId = this.identities.get(source)?.parentId;
   }
 
-  register(client: Redis): void {
-    let entry = this.handles.get(client);
-    if (!entry) {
-      const handle = createHandle(client, this.parents);
-      entry = { handle, ref: new WeakRef(handle) };
-      this.handles.set(client, entry);
+  getAttributes(id: number): ClientAttributes | undefined {
+    const client = this.clients.get(id)?.deref();
+    if (client) return this.attributes(client);
+  }
+
+  forEachConnected(visit: (attributes: ClientAttributes) => void): void {
+    for (const [id, ref] of this.clients) {
+      const client = ref.deref();
+      if (!client) {
+        this.clients.delete(id);
+        continue;
+      }
+      // MONITOR changes the runtime status after ready on the same socket.
+      const status: string = client.status;
+      if (isCluster(client) || (status !== "ready" && status !== "monitoring"))
+        continue;
+      try {
+        visit(this.attributes(client));
+      } catch {
+        // A failed observation must not suppress the remaining connections.
+      }
     }
-    this.members.add(entry.ref);
   }
 
-  unregister(client: Redis): void {
-    const entry = this.handles.get(client);
-    if (entry) this.members.delete(entry.ref);
-  }
-
-  *[Symbol.iterator](): IterableIterator<ClientMetricsHandle> {
-    for (const ref of this.members) {
-      const handle = ref.deref();
-      if (handle) yield handle;
-      else this.members.delete(ref);
+  private attributes(client: DiagnosticClient): ClientAttributes {
+    if (isCluster(client)) {
+      // A local Cluster failure has no physical server, database or pool.
+      return {
+        customAttributes:
+          client.options.redisOptions?.metrics?.customAttributes,
+      };
     }
+    const { options, stream } = client;
+    const host = stream?.remoteAddress;
+    const port = stream?.remotePort;
+    const identity = this.identities.get(options);
+    identity.pool ??= poolName(host, port, options.db);
+    return {
+      identity,
+      host,
+      port,
+      db: client.condition?.select ?? options.db,
+      customAttributes: options.metrics?.customAttributes,
+    };
   }
 }

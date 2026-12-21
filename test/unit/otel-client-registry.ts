@@ -1,34 +1,10 @@
+import AbstractConnector from "../../lib/connectors/AbstractConnector";
+import type { ClientAttributes } from "../../lib/ClientRegistry";
 import { expect } from "chai";
 import { once } from "events";
-import { dirname, sep } from "path";
+import { loadCopy } from "../helpers/otel";
 import type { Redis, Cluster } from "../../lib";
 import MockServer, { pubSubReply, pushFrame } from "../helpers/mock_server";
-
-// Load Redis and its metrics state together, without initializing the suite's copy.
-function loadCopy() {
-  const root = dirname(require.resolve("../../lib")) + sep;
-  const saved = Object.entries(require.cache).filter(([path]) =>
-    path.startsWith(root)
-  );
-  try {
-    for (const [path] of saved) delete require.cache[path];
-    const {
-      Redis,
-      Cluster,
-      OpenTelemetry,
-    }: typeof import("../../lib") = require("../../lib");
-    const {
-      getClientRegistry,
-    }: typeof import("../../lib/opentelemetry") = require("../../lib/opentelemetry");
-    OpenTelemetry.init({ metrics: { enabled: true } });
-    return { Redis, Cluster, registry: getClientRegistry() };
-  } finally {
-    for (const path of Object.keys(require.cache)) {
-      if (path.startsWith(root)) delete require.cache[path];
-    }
-    for (const [path, mod] of saved) require.cache[path] = mod;
-  }
-}
 
 async function disconnect(client: Redis | Cluster) {
   const ended = once(client, "end");
@@ -37,14 +13,72 @@ async function disconnect(client: Redis | Cluster) {
 }
 
 describe("OpenTelemetry client registry", () => {
-  const { Redis, Cluster, registry } = loadCopy();
-  const clients = () => Array.from(registry);
+  const { Redis, Cluster, OpenTelemetry, getClientRegistry, clientId } =
+    loadCopy();
+  OpenTelemetry.init({ metrics: { enabled: true } });
+  const registry = getClientRegistry();
+
+  const clients = () => {
+    const result: ClientAttributes[] = [];
+    registry.forEachConnected((a) => result.push(a));
+    return result;
+  };
 
   afterEach(() => {
     expect(clients()).to.be.empty;
   });
 
-  it("registers on transport connect and becomes eligible only at ready", async () => {
+  it("resolves lazy clients before the first connection without observing them", async () => {
+    const redis = new Redis({
+      host: "cache.invalid",
+      db: 3,
+      lazyConnect: true,
+    });
+    const attributes = registry.getAttributes(clientId(redis));
+    expect(attributes.identity.pool).to.match(
+      /^cache\.invalid:6379\/3-[a-f0-9]{8}$/
+    );
+    expect(attributes.db).to.equal(3);
+    expect(attributes.host).to.be.undefined;
+    expect(clients()).to.be.empty;
+    await disconnect(redis);
+    expect(registry.getAttributes(clientId(redis))).to.be.undefined;
+  });
+
+  for (const code of ["ENOTFOUND", "ECONNREFUSED"]) {
+    it(`resolves an automatic connection during ${code} and removes it at end`, async () => {
+      const error = Object.assign(new Error(code), { code });
+      class FailingConnector extends AbstractConnector {
+        constructor() {
+          super(0);
+        }
+        connect(): Promise<never> {
+          return Promise.reject(error);
+        }
+      }
+      const redis = new Redis({
+        Connector: FailingConnector,
+        host: "cache.invalid",
+        metrics: { customAttributes: { component: "cart" } },
+      });
+      const id = clientId(redis);
+      const initial = registry.getAttributes(id);
+      expect(initial.identity.pool).to.match(/^cache\.invalid:6379\/0-/);
+      const ended = new Promise<void>((resolve) => redis.once("end", resolve));
+      let atFailure: ClientAttributes;
+      redis.once("error", () => {
+        atFailure = registry.getAttributes(id);
+      });
+      const [failure] = await once(redis, "error");
+      expect(atFailure).to.eql(initial);
+      expect(failure).to.equal(error);
+      expect(initial.customAttributes).to.eql({ component: "cart" });
+      await ended;
+      expect(registry.getAttributes(id)).to.be.undefined;
+    });
+  }
+
+  it("becomes eligible only at ready", async () => {
     new MockServer(30140);
     const redis = new Redis({ port: 30140, lazyConnect: true });
     expect(redis.status).to.equal("wait");
@@ -54,13 +88,11 @@ describe("OpenTelemetry client registry", () => {
     expect(clients()).to.be.empty;
     await once(redis, "connect");
     expect(redis.status).to.equal("connect");
-    expect(clients()).to.have.length(1);
-    const [handle] = clients();
-    expect(handle.isConnected()).to.equal(false);
+    const attributes = registry.getAttributes(clientId(redis));
+    expect(clients()).to.be.empty;
     await ping;
     expect(redis.status).to.equal("ready");
-    expect(clients()[0]).to.equal(handle);
-    expect(handle.isConnected()).to.equal(true);
+    expect(clients()).to.eql([attributes]);
     await disconnect(redis);
   });
 
@@ -68,14 +100,16 @@ describe("OpenTelemetry client registry", () => {
     new MockServer(30140);
     const redis = new Redis({ port: 30140, lazyConnect: true });
     await redis.connect();
-    const [handle] = clients();
+    const id = clientId(redis);
+    const name = registry.getAttributes(id).identity.pool;
     const listeners = () =>
       redis.eventNames().map((name) => [name, redis.listenerCount(name)]);
     const initial = listeners();
     const check = (eligible: boolean) => {
-      expect(clients()).to.have.length(1);
-      expect(clients()[0]).to.equal(handle);
-      expect(handle.isConnected()).to.equal(eligible);
+      expect(registry.getAttributes(id).identity.pool).to.equal(name);
+      expect(clients().map((a) => a.identity.pool)).to.eql(
+        eligible ? [name] : []
+      );
     };
     check(true);
     for (const cancel of [false, true]) {
@@ -85,7 +119,7 @@ describe("OpenTelemetry client registry", () => {
       if (cancel) {
         redis.disconnect();
         expect(redis.status).to.equal("end");
-        expect(clients()).to.be.empty;
+        expect(registry.getAttributes(id)).to.be.undefined;
         await redis.connect();
       } else {
         await once(redis, "ready");
@@ -101,11 +135,11 @@ describe("OpenTelemetry client registry", () => {
     const redis = new Redis({ port: 30140, monitor: true });
     await once(redis, "monitoring");
     expect(redis.status).to.equal("monitoring");
-    expect(clients()[0].isConnected()).to.equal(true);
+    expect(clients()).to.eql([registry.getAttributes(clientId(redis))]);
     await disconnect(redis);
   });
 
-  it("distinguishes duplicates and follows SELECT without changing identity", async () => {
+  it("keeps distinct pools across SELECT and a custom slots command", async () => {
     new MockServer(30140);
     const redis = new Redis({
       host: "127.0.0.1",
@@ -117,16 +151,20 @@ describe("OpenTelemetry client registry", () => {
     await redis.connect();
     await duplicate.connect();
     const [first, second] = clients();
-    expect(second).to.exist.and.not.equal(first);
+    expect(first.identity.pool).to.match(/^127\.0\.0\.1:30140\/0-[a-f0-9]{8}$/);
+    expect(second.identity.pool).not.to.equal(first.identity.pool);
+    redis.defineCommand("slots", { lua: "return 1" });
+    duplicate.defineCommand("isCluster", { lua: "return 1" });
+    expect(clients()).to.eql([first, second]);
     await redis.select(2);
-    expect(first.getAttributes()).to.deep.include({
+    expect(clients()[0]).to.deep.include({
       host: "127.0.0.1",
       port: 30140,
       db: 2,
       customAttributes: { component: "inventory" },
     });
-    expect(first.initial.db).to.equal(0);
-    expect(second.getAttributes().db).to.equal(0);
+    expect(clients()[0].identity.pool).to.equal(first.identity.pool);
+    expect(clients()[1].db).to.equal(0);
     await Promise.all([disconnect(redis), disconnect(duplicate)]);
   });
 
@@ -137,10 +175,10 @@ describe("OpenTelemetry client registry", () => {
       const source = new MockServer(30140, ([cmd]) => {
         if (cmd === "get") return "source";
       });
-      let duringHandshake: boolean[];
+      let duringHandshake: ClientAttributes[];
       const target = new MockServer(30141, ([cmd]) => {
         if (cmd === "hello") {
-          duringHandshake = clients().map((handle) => handle.isConnected());
+          duringHandshake = clients();
           if (fail) return new Error("WRONGPASS invalid password");
         }
         if (cmd === "get") return "target";
@@ -152,25 +190,47 @@ describe("OpenTelemetry client registry", () => {
       await once(target, "connect");
       expect(await redis.get("key")).to.equal(fail ? "source" : "target");
       expect(clients()).to.have.length(1);
-      expect(duringHandshake).to.eql([true, false]);
-      expect(clients()[0]).to.equal(owner);
-      expect(owner.isConnected()).to.equal(true);
-      expect(owner.initial.port).to.equal(30140);
-      expect(owner.getAttributes().port).to.equal(fail ? 30140 : 30141);
+      expect(duringHandshake).to.eql([owner]);
+      expect(clients()[0]).to.eql(
+        fail ? owner : { ...owner, host: "127.0.0.1", port: 30141 }
+      );
+      expect(clients()[0].identity.pool).to.match(/^localhost:30140\/0-/);
       await disconnect(redis);
     });
   }
+
+  it("recognizes a transport that connects after initialization", async () => {
+    new MockServer(30140);
+    const copy = loadCopy();
+    const redis = new copy.Redis(30140);
+    copy.OpenTelemetry.init({ metrics: { enabled: true } });
+    await once(redis, "ready");
+    const attributes = copy
+      .getClientRegistry()
+      .getAttributes(copy.clientId(redis));
+    await disconnect(redis);
+    expect(attributes).to.include({ port: 30140 });
+  });
 
   it("isolates the membership of independently loaded copies", async () => {
     new MockServer(30140);
     const other = loadCopy();
     const local = new Redis(30140);
-    const foreign = new other.Redis(30140);
-    await Promise.all([once(local, "ready"), once(foreign, "ready")]);
-    expect(clients()).to.have.length(1);
-    expect(Array.from(other.registry)).to.have.length(1);
+    const foreign = new other.Redis({ port: 30140, lazyConnect: true });
+    other.OpenTelemetry.init({
+      metrics: { enabled: true, enabledMetricGroups: ["resiliency"] },
+    });
+    await Promise.all([once(local, "ready"), foreign.connect()]);
+    const foreignId = other.clientId(foreign);
+    expect(foreignId).not.to.equal(clientId(local));
+    expect(registry.getAttributes(foreignId)).to.be.undefined;
+    expect(other.getClientRegistry().getAttributes(clientId(local))).to.be
+      .undefined;
+    expect(other.getClientRegistry().getAttributes(foreignId).port).to.equal(
+      30140
+    );
     await disconnect(foreign);
-    expect(Array.from(other.registry)).to.be.empty;
+    expect(other.getClientRegistry().getAttributes(foreignId)).to.be.undefined;
     expect(clients()).to.have.length(1);
     await disconnect(local);
   });
@@ -178,7 +238,7 @@ describe("OpenTelemetry client registry", () => {
   it("shares a parent across Cluster nodes, slot refreshers and subscribers", async () => {
     const host = "127.0.0.1";
     const port = 30140;
-    let refresher: ReturnType<typeof clients>[number];
+    let refresher: ClientAttributes;
     new MockServer(port, ([cmd, arg]) => {
       if (cmd === "cluster" && arg === "SLOTS") {
         [refresher] = clients();
@@ -198,20 +258,24 @@ describe("OpenTelemetry client registry", () => {
     await cluster.subscribe("channel");
     await cluster.ssubscribe("channel");
     const connections = clients();
-    expect(connections.every((handle) => handle.isConnected())).to.equal(true);
+    expect(
+      registry.getAttributes(clientId(cluster))
+    ).to.exist.and.not.have.property("host");
     await disconnect(cluster);
     expect(connections).to.have.length(3);
-    expect(connections).not.to.include(refresher);
-    const parent = refresher.getAttributes().parent;
-    expect(parent).to.eql({ prefix: "127.0.0.1:30140" });
-    for (const handle of connections) {
-      expect(handle.getAttributes().parent).to.equal(parent);
+    expect(registry.getAttributes(clientId(cluster))).to.be.undefined;
+    const parent = refresher.identity.parentId;
+    expect(parent).to.match(/^127\.0\.0\.1:30140-[a-f0-9]{8}$/);
+    expect(new Set(connections.map((a) => a.identity.pool)).size).to.equal(3);
+    for (const connection of connections) {
+      expect(connection.identity.pool).not.to.equal(refresher.identity.pool);
+      expect(connection.identity.parentId).to.equal(parent);
     }
   });
 
   it("removes Sentinel discovery clients and retains the resolved connection", async () => {
     const host = "127.0.0.1";
-    let discovery: ReturnType<typeof clients>[number];
+    let discovery: ClientAttributes;
     new MockServer(30140, ([cmd, arg]) => {
       if (cmd === "sentinel" && arg === "get-master-addr-by-name") {
         [discovery] = clients();
@@ -228,10 +292,12 @@ describe("OpenTelemetry client registry", () => {
     await disconnect(redis);
     expect(connections).to.have.length(1);
     const [master] = connections;
-    expect(master).not.to.equal(discovery);
-    expect(master.initial).to.eql({ host, port: 30141, db: 0 });
-    const parent = discovery.getAttributes().parent;
-    expect(parent).to.eql({ prefix: "127.0.0.1:30140/unknown" });
-    expect(master.getAttributes().parent).to.equal(parent);
+    expect(master.identity.pool).to.match(
+      /^127\.0\.0\.1:30141\/0-[a-f0-9]{8}$/
+    );
+    expect(master.identity.pool).not.to.equal(discovery.identity.pool);
+    const parent = discovery.identity.parentId;
+    expect(parent).to.match(/^127\.0\.0\.1:30140\/unknown-[a-f0-9]{8}$/);
+    expect(master.identity.parentId).to.equal(parent);
   });
 });

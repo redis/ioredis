@@ -1065,6 +1065,14 @@ Initialization is synchronous. The first success is final for this copy of
 ioredis, including a disabled configuration. Calling again or during setup
 throws. If setup throws, correct the cause and retry.
 
+With either group enabled, ioredis registers clients during construction.
+A lazy client has an identity before its first connection attempt. Only ready
+physical connections, including live `MONITOR` connections, count as active.
+The registry removes clients at `end`. Reconnecting the same client preserves
+its pool name, while `duplicate()` creates a distinct one. Related Cluster
+and Sentinel connections share a parent ID. Initialize before creating clients.
+Existing connections are not enumerated at initialization.
+
 ## Offline Queue
 
 When a command can't be processed by Redis (being sent before the `ready` event), by default, it's added to the offline queue and will be

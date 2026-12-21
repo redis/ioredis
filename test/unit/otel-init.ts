@@ -25,6 +25,25 @@ describe("OpenTelemetry.init", () => {
     else delete require.cache[modulePath];
   });
 
+  it("selects the meter without creating any instruments", () => {
+    const meter = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("unexpected instrument access");
+        },
+      }
+    );
+    OpenTelemetry.init({
+      metrics: {
+        enabled: true,
+        enabledMetricGroups: ["connection-basic"],
+        meterProvider: { getMeter: () => meter },
+      },
+    });
+    expect(getClientRegistry()).to.exist;
+  });
+
   it("requests one versioned meter from the global API by default", () => {
     const config = { metrics: { enabled: true } };
     OpenTelemetry.init(config);
@@ -83,7 +102,7 @@ describe("OpenTelemetry.init", () => {
       bucketsConnectionCreateTime: Object.freeze([0, 0.001, 1]),
     });
     sinon.assert.calledOnce(globalGetMeter);
-    expect(getClientRegistry()).to.be.undefined;
+    expect(getClientRegistry()).to.exist;
   });
 
   for (const config of [

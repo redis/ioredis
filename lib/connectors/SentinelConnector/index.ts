@@ -15,7 +15,7 @@ import { NetStream, ProtocolVersion, ReplyMappingMode } from "../../types";
 import Redis from "../../Redis";
 import { RedisOptions } from "../../redis/RedisOptions";
 import { getClientRegistry } from "../../opentelemetry";
-import type { ClientMetricConfig } from "../../opentelemetry";
+import type { ClientMetricConfig } from "../../metrics";
 import { FailoverDetector } from "./FailoverDetector";
 import type { StandaloneConnectionOptions } from "../StandaloneConnector";
 
@@ -99,13 +99,6 @@ export default class SentinelConnector extends AbstractConnector {
       throw new Error("Requires the name of master.");
     }
 
-    const registry = getClientRegistry();
-    if (registry) {
-      const first = options.sentinels[0];
-      registry.parents.set(options, {
-        prefix: `${first.host ?? "unknown"}:${first.port ?? "unknown"}/unknown`,
-      });
-    }
     this.sentinelIterator = new SentinelIterator(this.options.sentinels);
   }
 

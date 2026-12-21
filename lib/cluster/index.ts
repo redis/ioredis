@@ -278,7 +278,7 @@ class Cluster<
       this.emit("-node", redis);
     });
     this.connectionPool.on("+node", (redis) => {
-      getClientRegistry()?.inheritParent(this, redis.options);
+      getClientRegistry()?.inheritParent(this.options, redis.options);
       this.emit("+node", redis);
     });
     this.connectionPool.on("drain", () => {
@@ -303,6 +303,7 @@ class Cluster<
       });
     }
 
+    getClientRegistry()?.register(this);
     if (this.options.lazyConnect) {
       this.setStatus("wait");
     } else {
@@ -1138,6 +1139,8 @@ class Cluster<
   private setStatus(status: ClusterStatus, arg?: unknown): void {
     debug("status: %s -> %s", this.status || "[empty]", status);
     this.status = status;
+    if (status === "connecting") getClientRegistry()?.register(this);
+    else if (status === "end") getClientRegistry()?.unregister(this);
     process.nextTick(() => {
       this.emit(status, arg);
     });
@@ -1285,7 +1288,10 @@ class Cluster<
       ),
     });
 
-    getClientRegistry()?.inheritParent(this, duplicatedConnection.options);
+    getClientRegistry()?.inheritParent(
+      this.options,
+      duplicatedConnection.options
+    );
 
     // Ignore error events since we will handle
     // exceptions for the CLUSTER SLOTS command.
@@ -1492,14 +1498,7 @@ class Cluster<
       throw new Error("`startupNodes` should contain at least one node.");
     }
     const startupNodes = normalizeNodeOptions(this.startupNodes);
-    const registry = getClientRegistry();
-    if (registry && !registry.parents.has(this)) {
-      registry.parents.set(this, {
-        prefix: startupNodes
-          .map(({ host, port }) => `${host}:${port}`)
-          .join(","),
-      });
-    }
+    getClientRegistry()?.setClusterParent(this.options, startupNodes);
 
     const hostnames = getUniqueHostnamesFromOptions(startupNodes);
     if (hostnames.length === 0) {

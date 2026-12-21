@@ -4,7 +4,7 @@ import { SentinelConnectionOptions } from "../connectors/SentinelConnector";
 import { StandaloneConnectionOptions } from "../connectors/StandaloneConnector";
 import { ProtocolVersion, ReplyMappingMode } from "../types";
 import type { HimportFieldset } from "../himport/types";
-import type { ClientMetricConfig } from "../opentelemetry";
+import type { ClientMetricConfig } from "../metrics";
 import type {
   MaintEndpointType,
   MaintNotifications,

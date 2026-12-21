@@ -260,6 +260,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     // end(or wait) -> connecting -> connect -> ready -> end
+    getClientRegistry()?.register(this);
     if (this.options.lazyConnect) {
       this.setStatus("wait");
     } else {
@@ -1512,9 +1513,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       );
     }
     this.status = status;
-    // Deferred events can arrive after another session has already started.
-    if (status === "connect") getClientRegistry()?.register(this);
-    else if (status === "end") getClientRegistry()?.unregister(this);
+    // A client may reconnect or already be connecting when init runs.
+    if (status === "connecting" || status === "connect") {
+      getClientRegistry()?.register(this);
+    } else if (status === "end") {
+      getClientRegistry()?.unregister(this);
+    }
     process.nextTick(this.emit.bind(this, status, arg));
   }
 

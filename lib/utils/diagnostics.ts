@@ -4,7 +4,7 @@ import type {
 } from "../maintNotifications/types";
 
 // Client IDs correlate events within this process and must stay out of metric labels.
-interface DiagnosticEvents {
+export interface DiagnosticEvents {
   "ioredis:connection:ready": { clientId: number; createTimeMs?: number };
   "ioredis:connection:closed": { clientId: number };
   "ioredis:connection:relaxed-timeout": {
@@ -20,10 +20,10 @@ interface DiagnosticEvents {
     errorType: string;
     statusCode?: string;
   };
-  "ioredis:maintenance": MaintenanceNotification;
+  "ioredis:maintenance": MaintenanceNotification & { clientId?: number };
 }
 
-interface DiagnosticChannel<T> {
+export interface DiagnosticChannel<T> {
   readonly hasSubscribers: boolean;
   publish(message: T): void;
   subscribe(listener: (message: T) => void): void;
@@ -55,4 +55,23 @@ export function createDiagnosticChannel<Name extends keyof DiagnosticEvents>(
   name: Name
 ): DiagnosticChannel<DiagnosticEvents[Name]> {
   return diagnosticsChannel?.channel(name) ?? noopChannel;
+}
+
+export const maintenanceChannel = createDiagnosticChannel(
+  "ioredis:maintenance"
+);
+
+// Named channels are process-wide. Share only the sequence across copies of
+// ioredis so a foreign event cannot resolve to a local client with the same ID.
+const sequence = Symbol.for("ioredis.diagnostics.clientId");
+const shared = process as NodeJS.Process & { [sequence]?: number };
+const clientIds = new WeakMap<object, number>();
+
+export function clientId(client: object): number {
+  let id = clientIds.get(client);
+  if (id === undefined) {
+    id = shared[sequence] = (shared[sequence] ?? 0) + 1;
+    clientIds.set(client, id);
+  }
+  return id;
 }
