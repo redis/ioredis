@@ -312,7 +312,7 @@ describe("OpenTelemetry default metrics", () => {
       const redis = new copy.Redis({
         Connector,
         lazyConnect: true,
-        host: "cache.invalid",
+        host: "redis://SYNTH_USER:SYNTH_PASS@cache.invalid:1234",
         db: 4,
         metrics: { customAttributes: { component: "cart" } },
       });
@@ -321,6 +321,8 @@ describe("OpenTelemetry default metrics", () => {
       const pool = copy.getClientRegistry().getAttributes(id).identity.pool;
       await assert.rejects(redis.connect(), (err) => err === failure);
       sinon.assert.calledOnce(add);
+      expect(pool).to.match(/^unknown:6379\/4-[a-f0-9]{8}$/);
+      expect(add.firstCall.args[1]).not.to.have.property("server.address");
       expect(add.firstCall.args[1]).to.include({
         "redis.client.errors.category": "network",
         "db.client.connection.pool.name": pool,
