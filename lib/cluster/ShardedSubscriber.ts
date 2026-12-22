@@ -59,6 +59,7 @@ export default class ShardedSubscriber {
         {
           enableReadyCheck: false,
           enableOfflineQueue: true,
+          followPrimary: false,
           connectionName: getConnectionName(
             "ssubscriber",
             options.connectionName,

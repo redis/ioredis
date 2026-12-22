@@ -44,5 +44,38 @@ describe("StandaloneConnector", () => {
       });
       connector.disconnect();
     });
+
+    it("uses a redirect for the next connect only", async () => {
+      const spy = sinon.spy(net, "createConnection");
+      const connector = new StandaloneConnector({
+        host: "localhost",
+        port: 6379,
+      });
+      connector.redirectNextConnect({ host: "127.0.0.1", port: 6380 });
+      (await connector.connect(() => {})).on("error", () => {});
+      connector.disconnect();
+      (await connector.connect(() => {})).on("error", () => {});
+      connector.disconnect();
+      expect(spy.firstCall.args[0]).to.eql({ host: "127.0.0.1", port: 6380 });
+      expect(spy.secondCall.args[0]).to.eql({ host: "localhost", port: 6379 });
+    });
+
+    it("keeps the configured host as tls servername on a redirect", async () => {
+      const spy = sinon.spy(tls, "connect");
+      const connector = new StandaloneConnector({
+        host: "endpoint.example.com",
+        port: 6379,
+        tls: { rejectUnauthorized: false },
+      });
+      connector.redirectNextConnect({ host: "127.0.0.1", port: 6380 });
+      (await connector.connect(() => {})).on("error", () => {});
+      connector.disconnect();
+      expect(spy.firstCall.args[0]).to.eql({
+        host: "127.0.0.1",
+        port: 6380,
+        rejectUnauthorized: false,
+        servername: "endpoint.example.com",
+      });
+    });
   });
 });

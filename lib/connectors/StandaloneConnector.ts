@@ -1,4 +1,9 @@
-import { createConnection, IpcNetConnectOpts, TcpNetConnectOpts } from "net";
+import {
+  createConnection,
+  IpcNetConnectOpts,
+  isIP,
+  TcpNetConnectOpts,
+} from "net";
 import { connect as createTLSConnection, ConnectionOptions } from "tls";
 import { NetStream } from "../types";
 import { CONNECTION_CLOSED_ERROR_MSG } from "../utils";
@@ -17,14 +22,35 @@ export type StandaloneConnectionOptions = Partial<TcpOptions & IpcOptions> & {
     | undefined;
 };
 
+export interface RedirectAddress {
+  host: string;
+  port: number;
+}
+
 export default class StandaloneConnector extends AbstractConnector {
+  /**
+   * Address used by the next connect() only, instead of `host`/`port`
+   * (see the `followPrimary` option).
+   */
+  private redirect: RedirectAddress | null = null;
+
   constructor(protected options: StandaloneConnectionOptions) {
     super(options.disconnectTimeout);
+  }
+
+  /**
+   * Makes the next connect() (and only that one) go to `address`.
+   * Pass `null` to cancel a pending redirect.
+   */
+  redirectNextConnect(address: RedirectAddress | null): void {
+    this.redirect = address;
   }
 
   connect(_: ErrorEmitter) {
     const { options } = this;
     this.connecting = true;
+    const redirect = this.redirect;
+    this.redirect = null;
 
     let connectionOptions: TcpOptions | IpcOptions;
     if ("path" in options && options.path) {
@@ -46,6 +72,22 @@ export default class StandaloneConnector extends AbstractConnector {
 
     if (options.tls) {
       Object.assign(connectionOptions, options.tls);
+    }
+
+    if (redirect && !("path" in options && options.path)) {
+      const tcp = connectionOptions as TcpOptions & ConnectionOptions;
+      // The certificate is issued for the name the user connects to, not
+      // for the address a replica reports for its primary.
+      if (
+        options.tls &&
+        !tcp.servername &&
+        options.host &&
+        !isIP(options.host)
+      ) {
+        tcp.servername = options.host;
+      }
+      tcp.host = redirect.host;
+      tcp.port = redirect.port;
     }
 
     // TODO:

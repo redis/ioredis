@@ -964,6 +964,16 @@ This feature is useful when using Amazon ElastiCache instances with Auto-failove
 
 On ElastiCache instances with Auto-failover enabled, `reconnectOnError` does not execute. Instead of returning a Redis error, AWS closes all connections to the master endpoint until the new primary node is ready. ioredis reconnects via `retryStrategy` instead of `reconnectOnError` after about a minute. On ElastiCache instances with Auto-failover enabled, test failover events with the `Failover primary` option in the AWS console.
 
+### Follow the Primary
+
+A plain `reconnectOnError` is not enough when the endpoint itself lags behind a failover: the reconnect resolves to the demoted node again and writes keep failing with `READONLY` until the endpoint catches up. For a standalone connection to such a "primary endpoint", set `followPrimary`:
+
+```javascript
+const redis = new Redis({ host: "my-group.xxxxxx.ng.0001.use1.cache.amazonaws.com", followPrimary: true });
+```
+
+With `followPrimary`, a `READONLY` reply makes the client reconnect at once and resend the failed command (once; commands inside `MULTI` are not resent). When the ready check finds the server is a replica, the client connects directly to the primary that replica reports in `INFO replication` (`master_host`:`master_port`) for that connection; later reconnects start from `host`/`port` again. With TLS the original `host` remains the `servername`. The client must be able to reach the address the replica reports. If no primary is found after a few redirects, the client backs off with `retryStrategy` as usual. It needs `enableReadyCheck` (the default), and it does not apply to Sentinel, Cluster, unix sockets or a custom `Connector`. Don't enable it when you connect to a replica on purpose.
+
 ## Connection Events
 
 The Redis instance will emit some events about the state of the connection to the Redis server.

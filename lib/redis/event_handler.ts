@@ -262,6 +262,9 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
         }
         if (err) {
           self.recoverFromFatalError(err, err);
+        } else if (!self.checkFollowPrimary(info)) {
+          // On a replica with `followPrimary`: a reconnect has been started.
+          return;
         } else if (self.connector.check(info)) {
           if (!finishHandshake()) {
             return;
@@ -400,6 +403,12 @@ export function closeHandler(self) {
       return close();
     }
 
+    // `followPrimary` reconnects (to a replica's primary, or after a READONLY
+    // reply) go out at once, without counting as a retry.
+    if (self.reconnectFollowingPrimary()) {
+      return;
+    }
+
     if (typeof self.options.retryStrategy !== "function") {
       debug("skip reconnecting because `retryStrategy` is not a function");
       return close();
@@ -454,6 +463,7 @@ export function readyHandler(self, flushOfflineQueue: () => void) {
   return function () {
     self.setStatus("ready");
     self.retryAttempts = 0;
+    self.followPrimaryHops = 0;
 
     if (self.options.monitor) {
       self.call("monitor").then(

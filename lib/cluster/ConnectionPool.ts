@@ -92,6 +92,8 @@ export default class ConnectionPool extends EventEmitter {
               // before sending commands to the node.
               enableOfflineQueue: true,
               readOnly: readOnly,
+              // Cluster nodes may be replicas on purpose; slots route writes.
+              followPrimary: false,
               // Maintenance notifications are currently only supported on
               // standalone clients.
               maintNotifications: "disabled" as const,
