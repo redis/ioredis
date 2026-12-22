@@ -143,6 +143,34 @@ export interface CommonRedisOptions extends CommanderOptions {
   reconnectOnError?: ReconnectOnError | null | undefined;
 
   /**
+   * Keep a standalone connection on the primary.
+   *
+   * Intended for managed services that put a replication group behind one
+   * "primary endpoint" DNS name. After a failover the old primary becomes a
+   * replica, but an open connection stays on it, and the endpoint can keep
+   * resolving to it for a while, so writes fail with `READONLY` until the
+   * connection happens to drop. When this option is `true`:
+   *
+   * - A `READONLY` error reply makes the client reconnect at once and resend
+   *   the failed command (once) after it is connected to a primary again.
+   * - On connect, the ready check (`INFO`) reports the server's role. If it
+   *   is a replica, the client reconnects directly to the primary that the
+   *   replica reports (`master_host`:`master_port`) for that connection
+   *   only; later reconnects go to `host`/`port` again. With `tls`, the
+   *   original `host` stays the TLS `servername` unless one is set.
+   *   If no primary is reachable that way, the client keeps retrying with
+   *   `retryStrategy` and queues commands as it does while reconnecting.
+   *
+   * Only applies to standalone TCP connections (not Sentinel, Cluster, unix
+   * sockets or a custom `Connector`) and needs `enableReadyCheck`. Do not
+   * enable it when you connect to a replica on purpose. `READONLY` errors
+   * are handled before `reconnectOnError` is consulted.
+   *
+   * @default false
+   */
+  followPrimary?: boolean | undefined;
+
+  /**
    * @default false
    */
   readOnly?: boolean | undefined;
@@ -387,6 +415,7 @@ export const DEFAULT_REDIS_OPTIONS: RedisOptions = {
   lazyConnect: false,
   keyPrefix: "",
   reconnectOnError: null,
+  followPrimary: false,
   readOnly: false,
   stringNumbers: false,
   protocol: 3,

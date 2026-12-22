@@ -70,6 +70,16 @@ import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
 import Deque = require("denque");
 const debug = Debug("redis");
 
+// `followPrimary`: reconnects without delay allowed in a row (a READONLY reply,
+// then replica -> primary redirects) before falling back to `retryStrategy`.
+const MAX_FOLLOW_PRIMARY_HOPS = 3;
+// `followPrimary`: commands already resent once after a READONLY reply.
+const readOnlyRetried = new WeakSet<Command>();
+
+function isReadOnlyError(err: Error): boolean {
+  return typeof err?.message === "string" && /^READONLY\b/.test(err.message);
+}
+
 export type RedisStatus =
   | "wait"
   | "reconnecting"
@@ -157,6 +167,10 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   private connectionEpoch = 0;
   private retryAttempts = 0;
   private manuallyClosing = false;
+  // `followPrimary`: the next reconnect skips `retryStrategy`'s delay, and how
+  // many such reconnects ran since the last ready connection.
+  private reconnectWithoutDelay = false;
+  private followPrimaryHops = 0;
   private socketTimeoutTimer: NodeJS.Timeout | undefined;
   private [hasHimportCoordinator] = false;
 
@@ -311,7 +325,13 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       if (this.status === "end") {
         this.retryAttempts = 0;
         this.manuallyClosing = false;
+        // A `followPrimary` redirect pending when the client ended is stale.
+        this.followPrimaryHops = 0;
+        if (this.connector instanceof StandaloneConnector) {
+          this.connector.redirectNextConnect(null);
+        }
       }
+      this.reconnectWithoutDelay = false;
 
       this.connectionEpoch += 1;
       this.setStatus("connecting");
@@ -1071,6 +1091,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       lazyConnect: true,
       retryStrategy: null,
       reconnectOnError: null,
+      followPrimary: false,
       himportFieldsets: undefined,
     });
     candidate.isMaintHandoffCandidate = true;
@@ -1349,6 +1370,15 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       (this.condition?.handshake &&
         Command.checkFlag("HANDSHAKE_COMMANDS", item.command.name));
 
+    if (
+      !ignoreReconnectOnError &&
+      this.canFollowPrimary() &&
+      isReadOnlyError(err)
+    ) {
+      this.handleReadOnlyReply(err, item);
+      return;
+    }
+
     if (this.options.reconnectOnError && !ignoreReconnectOnError) {
       needReconnect = this.options.reconnectOnError(err);
     }
@@ -1380,6 +1410,126 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       default:
         item.command.reject(err);
     }
+  }
+
+  /**
+   * Whether `followPrimary` applies to this client: enabled, and a standalone
+   * TCP connection made by ioredis's own connector.
+   *
+   * @ignore
+   */
+  canFollowPrimary(): boolean {
+    return Boolean(
+      this.options.followPrimary &&
+        !this.options.Connector &&
+        !this.options.sentinels &&
+        !("path" in this.options && this.options.path) &&
+        this.connector instanceof StandaloneConnector
+    );
+  }
+
+  /**
+   * `followPrimary`: a `READONLY` reply means this connection is on a replica
+   * (typically a primary demoted by a failover). Reconnect at once and resend
+   * the command there, once; the ready check of the new connection takes it
+   * on to the primary.
+   */
+  private handleReadOnlyReply(err: Error, item: CommandItem) {
+    if (this.status === "ready" || this.status === "connect") {
+      debug("READONLY reply: reconnecting to find the primary");
+      this.reconnectToPrimary(null);
+    }
+
+    const command = item.command as Command;
+    // A command inside MULTI can't be replayed on its own, and a command that
+    // already failed on a "primary" is not retried again.
+    if (
+      !(command instanceof Command) ||
+      command.inTransaction ||
+      command.name === "exec" ||
+      readOnlyRetried.has(command)
+    ) {
+      command.reject(err);
+      return;
+    }
+    readOnlyRetried.add(command);
+
+    if (this.condition?.select !== item.select && command.name !== "select") {
+      this.select(item.select).catch((err) => this.silentEmit("error", err));
+    }
+    // The stream is ended now, so this goes to the offline queue.
+    this.sendCommand(command);
+  }
+
+  /**
+   * `followPrimary`: drop the connection and reconnect without the
+   * `retryStrategy` delay, to `address` if given (one connection only), or
+   * to the configured host/port.
+   *
+   * @ignore
+   */
+  reconnectToPrimary(address: { host: string; port: number } | null) {
+    (this.connector as StandaloneConnector).redirectNextConnect(address);
+    this.reconnectWithoutDelay = true;
+    this.disconnect(true);
+  }
+
+  /**
+   * `followPrimary`: called by the ready check. Returns `true` when the
+   * connection is fine to use; otherwise it has started a reconnect (to the
+   * primary the replica reports when it reports one).
+   *
+   * @ignore
+   */
+  checkFollowPrimary(info: Record<string, string> | undefined): boolean {
+    if (!this.canFollowPrimary() || !info || info.role !== "slave") {
+      return true;
+    }
+    const host = info.master_host;
+    const port = Number(info.master_port);
+    if (host && host !== "?" && isInt(port) && port > 0) {
+      debug("connected to a replica; following its primary %s:%s", host, port);
+      this.reconnectToPrimary({ host, port });
+    } else {
+      debug("connected to a replica that reports no primary; retrying");
+      this.disconnect(true);
+    }
+    return false;
+  }
+
+  /**
+   * `followPrimary`: called by the close handler. Returns `true` when it took
+   * over the reconnect (no delay), `false` to use `retryStrategy`.
+   *
+   * @ignore
+   */
+  reconnectFollowingPrimary(): boolean {
+    if (!this.reconnectWithoutDelay) {
+      return false;
+    }
+    this.reconnectWithoutDelay = false;
+    if (typeof this.options.retryStrategy !== "function") {
+      // Reconnection is disabled: don't reconnect on our own either.
+      return false;
+    }
+    if (this.followPrimaryHops >= MAX_FOLLOW_PRIMARY_HOPS) {
+      // No primary found by following replicas: back off as usual, then
+      // start again from the configured host/port.
+      debug(
+        "no primary after %d hops; using retryStrategy",
+        MAX_FOLLOW_PRIMARY_HOPS
+      );
+      this.followPrimaryHops = 0;
+      (this.connector as StandaloneConnector).redirectNextConnect(null);
+      return false;
+    }
+    this.followPrimaryHops += 1;
+    this.setStatus("reconnecting", 0);
+    this.reconnectTimeout = setTimeout(() => {
+      this.reconnectTimeout = null;
+      this.connect().catch(noop);
+    }, 0);
+    return true;
   }
 
   /**
