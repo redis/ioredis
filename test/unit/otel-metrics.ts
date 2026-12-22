@@ -263,6 +263,38 @@ describe("OpenTelemetry default metrics", () => {
     });
   }
 
+  it("counts CLIENT ID during handshake while ignoring best-effort setup failures", async () => {
+    const add = sinon.spy();
+    enableErrors(add);
+    const setup: string[] = [];
+    new MockServer(30131, ([cmd, subcommand]) => {
+      if (cmd !== "client") return;
+      if (subcommand === "ID") return new Error("NOPERM denied");
+      setup.push(subcommand);
+      return new Error("ERR unsupported");
+    });
+    const redis = new copy.Redis({ port: 30131, connectionName: "test" });
+    try {
+      const ready = once(redis, "ready");
+      await once(redis, "connect");
+      await assert.rejects(redis.client("ID"), /NOPERM denied/);
+      await ready;
+      expect(setup).to.include.members([
+        "setname",
+        "SETINFO",
+        "MAINT_NOTIFICATIONS",
+      ]);
+      sinon.assert.calledOnce(add);
+      expect(add.firstCall.args[1]).to.include({
+        "db.response.status_code": "NOPERM",
+        "redis.client.errors.category": "auth",
+        "redis.client.errors.internal": false,
+      });
+    } finally {
+      redis.disconnect();
+    }
+  });
+
   it("reports WRONGTYPE once with a custom diagnosticRef command", async () => {
     const add = sinon.spy();
     enableErrors(add);

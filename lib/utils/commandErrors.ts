@@ -195,14 +195,23 @@ export function reportCommandError(
     client.condition?.handshake &&
     command.name === "client"
   ) {
-    // Optional negotiation and SETINFO are best effort. Only an explicitly
-    // requested maintenance handshake can fail client setup.
-    if (
-      command.args[0] !== "MAINT_NOTIFICATIONS" ||
-      client.options?.maintNotifications !== "enabled"
-    )
+    // CLIENT calls from a connect listener share the handshake gate.
+    // Only suppress failures that could come from best-effort setup.
+    const [subcommand, value] = command.args;
+    const { connectionName, disableClientInfo, maintNotifications } =
+      client.options;
+    if (subcommand === "setname" && connectionName && value === connectionName)
       return;
-    internal = true;
+    if (subcommand === "SETINFO" && !disableClientInfo) return;
+    if (
+      subcommand === "MAINT_NOTIFICATIONS" &&
+      value === "ON" &&
+      client.condition.protocol === 3 &&
+      maintNotifications !== "disabled"
+    ) {
+      if (maintNotifications !== "enabled") return;
+      internal = true;
+    }
   }
   // A settled command can still reach the cluster wrapper or pipeline result.
   if (!internal) command[owner] = undefined;
