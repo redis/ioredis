@@ -11,7 +11,9 @@ import DataHandler, {
   Condition,
 } from "./DataHandler";
 import { StandaloneConnector } from "./connectors";
-import AbstractConnector from "./connectors/AbstractConnector";
+import AbstractConnector, {
+  expectedClose,
+} from "./connectors/AbstractConnector";
 import SentinelConnector from "./connectors/SentinelConnector";
 import * as eventHandler from "./redis/event_handler";
 import {
@@ -40,6 +42,19 @@ import {
   parseURL,
   resolveTLSProfile,
 } from "./utils";
+import {
+  clientId,
+  closedChannel,
+  errorChannel,
+  handoffChannel,
+  readyChannel,
+  relaxedChannel,
+} from "./utils/diagnostics";
+import {
+  rejectCommand,
+  reportError,
+  setCommandOwner,
+} from "./utils/commandErrors";
 import { WatchError } from "./errors";
 import { getClientRegistry } from "./opentelemetry";
 import {
@@ -71,6 +86,7 @@ import {
 import { cloneHimportFieldsets } from "./himport/HimportCoordinator";
 import Deque = require("denque");
 const debug = Debug("redis");
+const connectStarted = Symbol("connectStarted");
 
 export type RedisStatus =
   | "wait"
@@ -157,6 +173,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private offlineQueue: Deque;
   private connectionEpoch = 0;
+  private [connectStarted]?: number;
   private retryAttempts = 0;
   private manuallyClosing = false;
   private socketTimeoutTimer: NodeJS.Timeout | undefined;
@@ -219,6 +236,14 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         extendPendingCommandTimeouts: (policy) =>
           this.extendPendingCommandTimeouts(policy),
         rearmSocketTimeout: () => this.rearmSocketTimeout(),
+        onRelaxedTimeout: (notification) => {
+          if (relaxedChannel.hasSubscribers) {
+            relaxedChannel.publish({
+              clientId: clientId(this),
+              notification,
+            });
+          }
+        },
         flushOfflineQueue: () => this.flushOfflineQueue(),
         canHandoff: () => this.canHandoffConnection(),
         getConfiguredEndpoint: () => this.getConfiguredEndpoint(),
@@ -340,12 +365,23 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       };
 
       const _this = this;
-      asCallback(
-        this.connector.connect(function (type, err) {
+      let pendingConnection: Promise<NetStream>;
+      try {
+        pendingConnection = this.connector.connect(function (type, err) {
           _this.silentEmit(type, err);
-        }) as Promise<NetStream>,
+        });
+      } catch (err) {
+        // Custom connectors can throw before returning a promise. Let the pool
+        // attach the parent before reporting, preserving the original rejection.
+        if (errorChannel.hasSubscribers)
+          queueMicrotask(() => reportError(this, err));
+        throw err;
+      }
+      asCallback(
+        pendingConnection,
         function (err: Error | null, stream?: NetStream) {
           if (err) {
+            if (!expectedClose.has(err)) reportError(_this, err);
             _this.flushQueue(err);
             _this.silentEmit("error", err);
             reject(err);
@@ -460,6 +496,10 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * If you want to wait for the pending replies, use Redis#quit instead.
    */
   disconnect(reconnect = false) {
+    // Custom connectors can override disconnect without calling super.
+    if (this.options.Connector && errorChannel.hasSubscribers && this.stream) {
+      expectedClose.add(this.stream);
+    }
     if (!reconnect) {
       this.manuallyClosing = true;
     }
@@ -590,6 +630,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * @ignore
    */
   sendCommand(command: Command, stream?: WriteableStream): unknown {
+    if (errorChannel.hasSubscribers) {
+      setCommandOwner(command, this);
+    }
     command.setReplyContext(this.condition ?? this.options);
 
     if (this.status === "wait") {
@@ -1232,6 +1275,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     transport.stream.once("error", eventHandler.errorHandler(this));
     transport.stream.once("close", eventHandler.closeHandler(this));
     this.dataHandler.rebind(this, this.maintenanceManager?.handle);
+    if (handoffChannel.hasSubscribers) {
+      handoffChannel.publish({ clientId: clientId(this) });
+    }
   }
 
   /**
@@ -1365,9 +1411,10 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         if (this.status !== "reconnecting") {
           this.disconnect(true);
         }
-        item.command.reject(err);
+        rejectCommand(item, err);
         break;
       case 2:
+        reportError(this, err, true, item.select);
         if (this.status !== "reconnecting") {
           this.disconnect(true);
         }
@@ -1384,7 +1431,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         this.sendCommand(item.command);
         break;
       default:
-        item.command.reject(err);
+        rejectCommand(item, err);
     }
   }
 
@@ -1513,13 +1560,36 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         status
       );
     }
+    const previous = this.status;
     this.status = status;
     // A client may reconnect or already be connecting when init runs.
     if (status === "connecting" || status === "connect") {
       getClientRegistry()?.register(this);
-    } else if (status === "end") {
-      getClientRegistry()?.unregister(this);
     }
+    if (status === "connecting" && readyChannel.hasSubscribers) {
+      this[connectStarted] = performance.now();
+    } else if (
+      status === "ready" &&
+      previous !== "ready" &&
+      readyChannel.hasSubscribers
+    ) {
+      const start = this[connectStarted];
+      this[connectStarted] = undefined;
+      readyChannel.publish({
+        clientId: clientId(this),
+        createTimeMs:
+          start === undefined ? undefined : performance.now() - start,
+      });
+    } else if (status === "close" || status === "end") {
+      this[connectStarted] = undefined;
+      if (
+        closedChannel.hasSubscribers &&
+        (previous === "ready" || status === "close")
+      ) {
+        closedChannel.publish({ clientId: clientId(this) });
+      }
+    }
+    if (status === "end") getClientRegistry()?.unregister(this);
     process.nextTick(this.emit.bind(this, status, arg));
   }
 
@@ -1551,7 +1621,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     let item;
     if (options.offlineQueue) {
       while ((item = this.offlineQueue.shift())) {
-        item.command.reject(error);
+        rejectCommand(item, error);
       }
     }
 
@@ -1562,7 +1632,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         }
 
         while ((item = this.commandQueue.shift())) {
-          item.command.reject(error);
+          rejectCommand(item, error);
         }
       }
     }

@@ -1,5 +1,7 @@
 import { exists, getKeyIndexes } from "@ioredis/commands";
 import type Redis from "./Redis";
+import { errorChannel } from "./utils/diagnostics";
+import { reportCommandError } from "./utils/commandErrors";
 import * as calculateSlot from "./utils/calculateSlot";
 import asCallback from "standard-as-callback";
 import {
@@ -722,6 +724,15 @@ export default class Command implements Respondable {
       this.resolve = this._convertValue(resolve);
       this.reject = (err: Error) => {
         this._clearTimers();
+        // A pipeline can retry the whole batch after a command rejects.
+        if (
+          !this.isSettled &&
+          errorChannel.hasSubscribers &&
+          this.pipelineIndex === undefined &&
+          !this.inTransaction
+        ) {
+          reportCommandError(this, err);
+        }
         this.isSettled = true;
         if (this.errorStack) {
           reject(optimizeErrorStack(err, this.errorStack.stack, __dirname));

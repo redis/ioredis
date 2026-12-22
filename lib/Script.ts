@@ -2,6 +2,9 @@ import { createHash } from "crypto";
 import Command from "./Command";
 import asCallback from "standard-as-callback";
 import { Callback } from "./types";
+import { reportCommandError } from "./utils/commandErrors";
+import { errorChannel } from "./utils/diagnostics";
+
 export default class Script {
   private sha: string;
   private Command: new (...args: any[]) => Command;
@@ -55,6 +58,11 @@ export default class Script {
     evalsha.promise = evalsha.promise.catch((err: Error) => {
       if (err.message.indexOf("NOSCRIPT") === -1) {
         throw err;
+      }
+
+      // A pipeline sees only the fallback result, so report NOSCRIPT here.
+      if (errorChannel.hasSubscribers && evalsha.pipelineIndex !== undefined) {
+        reportCommandError(evalsha, err);
       }
 
       // Resend the same custom evalsha command that gets transformed

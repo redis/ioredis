@@ -40,8 +40,11 @@ export class OpenTelemetry {
    * initialization requires the optional peer `@opentelemetry/api` 1.x
    * (minimum 1.3.0).
    *
-   * Validates the selection and retains one meter when enabled. This method
-   * emits no metrics. The application owns SDK startup, export, flush and shutdown.
+   * Registers the selected instruments and listeners on one meter. The
+   * connection gauge observes each ready client separately, including live
+   * MONITOR connections. Closed clients stop reporting, although cumulative
+   * readers may retain previous values.
+   * The application owns SDK startup, export, flush and shutdown.
    *
    * Disabled settings and a no-op meter both count as successful initialization.
    * Reentrant and subsequent calls throw. If setup fails, fix the cause and retry.
@@ -58,6 +61,7 @@ export class OpenTelemetry {
     try {
       const metrics = OTelMetrics.create(loadApi(), config?.metrics);
       const registry = metrics && new ClientRegistry();
+      if (metrics) metrics.install(registry);
       // Publish the complete instance only after setup succeeds.
       instance = { metrics, registry };
     } finally {

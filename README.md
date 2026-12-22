@@ -1018,7 +1018,7 @@ Command arguments are sanitized before emission using rules adapted from `@opent
 
 Context types (`CommandTraceContext`, `BatchOperationContext`, `ConnectTraceContext`) are exported from `ioredis`.
 
-## OpenTelemetry metrics configuration
+## OpenTelemetry metrics
 
 Metrics are off by default. You can import and use ioredis without installing
 OpenTelemetry. To call `OpenTelemetry.init()`, install the optional peer
@@ -1034,7 +1034,7 @@ Start your SDK and register its global meter provider before calling
 An explicit provider takes precedence. Then construct your clients.
 
 ```typescript
-import Redis, { OpenTelemetry } from "ioredis";
+import { Redis, OpenTelemetry } from "ioredis";
 
 OpenTelemetry.init({
   metrics: {
@@ -1052,8 +1052,9 @@ const redis = new Redis({
 
 With metrics enabled and at least one group selected, ioredis validates the
 configuration and requests one meter with scope `ioredis` and the package
-version. A no-op meter is accepted and stays selected. **This API emits no
-metrics.** Your application manages SDK startup, export, flush and shutdown.
+version. It registers the instruments and listeners for the selected groups.
+A no-op meter stays selected even if you later install a global provider.
+Your application manages SDK startup, export, flush and shutdown.
 
 - `metrics.enabled` defaults to `false`. Omitting metrics, disabling them or
   passing an empty group list completes initialization without requesting a meter.
@@ -1079,6 +1080,60 @@ The registry removes clients at `end`. Reconnecting the same client preserves
 its pool name, while `duplicate()` creates a distinct one. Related Cluster
 and Sentinel connections share a parent ID. Initialize before creating clients.
 Existing connections are not enumerated at initialization.
+
+### Available metrics
+
+| Group | Instrument | Type | Unit | Measurement |
+| --- | --- | --- | --- | --- |
+| `connection-basic` | `redis.client.connection.count` | ObservableGauge | `{connection}` | One observation of 1 per ready physical client at collection time |
+| `connection-basic` | `db.client.connection.create_time` | Histogram | `s` | Successful attempts through handshake and ready checks |
+| `connection-basic` | `redis.client.connection.relaxed_timeout` | UpDownCounter | `{relaxation}` | +1 on entering maintenance timeout relaxation, −1 on restoration or disconnect |
+| `connection-basic` | `redis.client.connection.handoff` | Counter | `{handoff}` | Successful adoptions of a replacement connection |
+| `resiliency` | `redis.client.errors` | Counter | `{error}` | Failed commands, connection errors and handled retries |
+| `resiliency` | `redis.client.maintenance.notifications` | Counter | `{notification}` | Parsed maintenance messages by notification type |
+
+The `db.client.connection.pool.name` combines the initial endpoint, database and
+a random suffix. It stays stable across `SELECT` and handoffs. The live
+`db.namespace`, `server.address` and `server.port` can change. Physical Cluster
+and Sentinel connections include `redis.client.parent.id`. A Cluster error
+before node selection carries no physical endpoint or pool.
+
+Closing a connection stops its observations. A cumulative SDK may continue to
+export an earlier value for a closed client or a previous set of attributes.
+Overriding the pool name can also cause distinct clients to share a time series.
+Account for these behaviors when displaying live connections.
+
+Connection creation time covers a physical connection attempt through readiness.
+During a handoff, the replacement connection can contribute its own creation
+time and gauge observation before adoption. Only successful adoption increments
+the handoff counter. Neither instrument measures the total handoff duration.
+Overlapping maintenance windows count as one relaxed period.
+
+`redis.client.errors` counts error events. A successful operation can still
+produce an event, for example when ioredis handles `NOSCRIPT` by retrying
+with the script body. A single operation can also produce several events.
+Cluster retries for `MOVED`, `ASK`, `TRYAGAIN` and `CLUSTERDOWN` include
+`redis.client.operation.retry_attempts` starting at 1. Retried failures have
+`redis.client.errors.internal=true`. On exhaustion, the final failure has
+`false` and retains the original server error code. If a successful write or
+different errors prevent replay of a Cluster pipeline, each remaining `MOVED`
+or `ASK` outside an embedded transaction counts once with `internal=false`
+and no retry attribute. Direct Redis connections omit these redirects.
+Ordinary errors omit the retry attribute.
+Only recognized Redis error codes appear in
+`db.response.status_code` so custom error text cannot create unbounded labels.
+
+For Redis error replies, `db.namespace` reflects the database selected when
+the command was queued. If you issue `SELECT` before `commandTimeout` expires,
+the timeout may be attributed to the new database. A socket failure can reject
+multiple commands, each of which counts separately. A rejected standalone
+`EXEC` counts once. Errors returned as values inside an `EXEC` result do
+not count as rejected commands. A timeout during a delayed Cluster retry can
+still carry the preceding node's attributes. An HIMPORT failure before
+readiness can be counted twice.
+
+Built-in attributes exclude keys, command arguments, credentials and raw error
+messages. Keep secrets and unbounded values out of custom attributes.
 
 ## Offline Queue
 

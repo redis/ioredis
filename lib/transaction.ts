@@ -4,6 +4,8 @@ import Pipeline from "./Pipeline";
 import { Callback } from "./types";
 import { ChainableCommander } from "./utils/RedisCommander";
 import { traceBatch } from "./tracing";
+import { errorChannel } from "./utils/diagnostics";
+import { reportCommandError } from "./utils/commandErrors";
 
 export interface Transaction<Mapping extends "resp2" | "resp3" = "resp2"> {
   pipeline(commands?: unknown[][]): ChainableCommander<Mapping>;
@@ -72,7 +74,8 @@ export function addTransactionSupport(redis) {
 
       const execAndUnwrap = () =>
         exec.call(pipeline).then(function (result: any[]): any[] | null {
-          const execResult = result[result.length - 1];
+          const execIndex = result.length - 1;
+          const execResult = result[execIndex];
           if (typeof execResult === "undefined") {
             throw new Error(
               "Pipeline cannot be used to send any commands when the `exec()` has been called on it."
@@ -80,11 +83,15 @@ export function addTransactionSupport(redis) {
           }
           if (execResult[0]) {
             execResult[0].previousErrors = [];
-            for (let i = 0; i < result.length - 1; ++i) {
+            for (let i = 0; i < execIndex; ++i) {
               // A flushed queue rejects every command with the same error object.
               if (result[i][0] && result[i][0] !== execResult[0]) {
                 execResult[0].previousErrors.push(result[i][0]);
               }
+            }
+            // Pipeline skips transaction members. Only multi().exec() rethrows the terminal error.
+            if (!pipeline.isCluster && errorChannel.hasSubscribers) {
+              reportCommandError(pipeline["_queue"][execIndex], execResult[0]);
             }
             throw execResult[0];
           }

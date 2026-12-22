@@ -3,6 +3,35 @@ import { expect } from "chai";
 import { Cluster } from "../../../lib";
 
 describe("cluster:scripting", () => {
+  it("queues a lazy GET without invoking an ownLocalCommand script", async () => {
+    const host = "127.0.0.1";
+    const port = 30001;
+    let scripts = 0;
+    new MockServer(
+      port,
+      ([cmd]) => {
+        if (cmd === "get") return "value";
+        if (cmd === "eval" || cmd === "evalsha") return ++scripts;
+      },
+      [[0, 16383, [host, port]]]
+    );
+    const cluster = new Cluster([{ host, port }], {
+      lazyConnect: true,
+      enableReadyCheck: false,
+    }) as Cluster & { ownLocalCommand(): Promise<number> };
+    try {
+      cluster.defineCommand("ownLocalCommand", {
+        numberOfKeys: 0,
+        lua: "return 1",
+      });
+      expect(await cluster.get("foo")).to.equal("value");
+      expect(scripts).to.equal(0);
+      expect(await cluster.ownLocalCommand()).to.equal(1);
+    } finally {
+      cluster.disconnect();
+    }
+  });
+
   it("should throw when not all keys in a pipeline command belong to the same slot", async () => {
     const lua = "return {KEYS[1],KEYS[2],ARGV[1],ARGV[2]}";
     const handler = (argv) => {

@@ -1,7 +1,18 @@
 import { NetStream } from "../types";
-import { Debug } from "../utils";
+import { CONNECTION_CLOSED_ERROR_MSG, Debug } from "../utils";
+import { errorChannel } from "../utils/diagnostics";
 
 const debug = Debug("AbstractConnector");
+
+// An intentional shutdown can close a socket or reject a pending connect
+// before a socket exists. Scope suppression to that transport or rejection.
+export const expectedClose = new WeakSet<NetStream | Error>();
+
+export function cancelledConnection(): Error {
+  const error = new Error(CONNECTION_CLOSED_ERROR_MSG);
+  if (errorChannel.hasSubscribers) expectedClose.add(error);
+  return error;
+}
 
 export type ErrorEmitter = (type: string, err: Error) => void;
 
@@ -25,6 +36,7 @@ export default abstract class AbstractConnector {
     if (this.stream) {
       const stream = this.stream; // Make sure callbacks refer to the same instance
 
+      if (errorChannel.hasSubscribers) expectedClose.add(stream);
       const timeout = setTimeout(() => {
         debug(
           "stream %s:%s still open, destroying it",
