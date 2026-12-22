@@ -101,7 +101,9 @@ export default class ClientRegistry {
     const host = telemetryHost(stream?.remoteAddress);
     const port = stream?.remotePort;
     const identity = this.identities.get(options);
-    identity.pool ??= poolName(host, port, options.db);
+    if (host || port != null) {
+      identity.pool ??= poolName(host, port, options.db);
+    }
     return {
       identity,
       host,
