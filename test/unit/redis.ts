@@ -115,6 +115,13 @@ describe("Redis", () => {
 
         option = getOption("redis://localhost?family=6");
         expect(option).to.have.property("family", 6);
+
+        option = getOption(
+          "redis://localhost?db=2&keepAlive=1000&enableReadyCheck=false"
+        );
+        expect(option).to.have.property("db", 2);
+        expect(option).to.have.property("keepAlive", 1000);
+        expect(option).to.have.property("enableReadyCheck", false);
       } catch (err) {
         stub.restore();
         throw err;

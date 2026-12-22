@@ -135,6 +135,21 @@ describe("connection", function () {
     });
   });
 
+  describe("connection string options", () => {
+    it("connects with a connectTimeout from the query string", async () => {
+      const redis = new Redis("redis://127.0.0.1:6379?connectTimeout=5000", {
+        lazyConnect: true,
+        retryStrategy: null,
+      });
+      try {
+        await redis.connect();
+        expect(await redis.ping()).to.equal("PONG");
+      } finally {
+        redis.disconnect();
+      }
+    });
+  });
+
   describe("#connect", function () {
     it("should return a promise", (done) => {
       let pending = 2;

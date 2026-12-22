@@ -437,6 +437,96 @@ describe("utils", () => {
         path: "/tmp/redis.sock",
       });
     });
+
+    it("should convert numeric options in the query string", () => {
+      const options = [
+        "blockingTimeout",
+        "blockingTimeoutGrace",
+        "commandTimeout",
+        "connectTimeout",
+        "disconnectTimeout",
+        "keepAlive",
+        "maintRelaxedCommandTimeout",
+        "maintRelaxedSocketTimeout",
+        "maxLoadingRetryTime",
+        "maxRetriesPerRequest",
+        "protocol",
+        "sentinelCommandTimeout",
+        "sentinelMaxConnections",
+        "socketTimeout",
+      ];
+      for (const option of options) {
+        expect(utils.parseURL(`redis://localhost?${option}=2`)).to.eql({
+          host: "localhost",
+          [option]: 2,
+        });
+      }
+      expect(utils.parseURL("/tmp/redis.sock?connectTimeout=0")).to.eql({
+        path: "/tmp/redis.sock",
+        connectTimeout: 0,
+      });
+    });
+
+    it("should convert boolean options in the query string", () => {
+      const options = [
+        "autoResendUnfulfilledCommands",
+        "autoResubscribe",
+        "disableClientInfo",
+        "enableAutoPipelining",
+        "enableOfflineQueue",
+        "enableReadyCheck",
+        "failoverDetector",
+        "lazyConnect",
+        "noDelay",
+        "readOnly",
+        "showFriendlyErrorStack",
+        "stringNumbers",
+        "updateSentinels",
+      ];
+      for (const option of options) {
+        for (const value of [true, false]) {
+          expect(utils.parseURL(`redis://localhost?${option}=${value}`)).to.eql(
+            { host: "localhost", [option]: value }
+          );
+        }
+      }
+    });
+
+    it("should keep other query string values as strings", () => {
+      for (const query of [
+        "connectTimeout=",
+        "connectTimeout=abc",
+        "connectTimeout=5s",
+        "connectTimeout=1.5",
+        "connectTimeout=-1",
+        "maxRetriesPerRequest=null",
+        "lazyConnect=1",
+        "lazyConnect=TRUE",
+        "lazyConnect=",
+        "username=123",
+        "password=true",
+        "connectionName=123",
+        "keyPrefix=123",
+        "name=123",
+        "db=2",
+        "tls=false",
+        "enableTLSForSentinelMode=false",
+        "tls=RedisCloudFixed",
+        "unknownOption=123",
+        "unknownOption=false",
+      ]) {
+        const [key, value] = query.split("=");
+        expect(utils.parseURL(`redis://localhost?${query}`)).to.eql({
+          host: "localhost",
+          [key]: value,
+        });
+      }
+      expect(utils.parseURL("redis://123:456@localhost")).to.eql({
+        host: "localhost",
+        username: "123",
+        password: "456",
+      });
+    });
   });
 
   describe(".resolveTLSProfile", () => {

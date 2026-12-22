@@ -275,7 +275,7 @@ export function parseURL(url: string): Record<string, unknown> {
       path: qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx),
     };
     if (qIdx !== -1) {
-      const options: Record<string, string | number> = {};
+      const options: Record<string, string | number | boolean> = {};
       const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
       params.forEach((value, key) => {
         options[key] = parseURLQueryItem(key, value);
@@ -296,7 +296,7 @@ export function parseURL(url: string): Record<string, unknown> {
   }
 
   // Convert searchParams to a plain object (equivalent to url.parse(url, true).query)
-  const options: Record<string, string | number> = {};
+  const options: Record<string, string | number | boolean> = {};
   parsed.searchParams.forEach((value, key) => {
     options[key] = parseURLQueryItem(key, value);
   });
@@ -336,12 +336,60 @@ export function parseURL(url: string): Record<string, unknown> {
   return result;
 }
 
-function parseURLQueryItem(key: string, value: string): string | number {
+// Options a query string has to convert, as their consumers need the real type.
+// `tls` and `enableTLSForSentinelMode` are left out on purpose: any non-empty
+// string turns TLS on, so converting "false" would downgrade existing URLs.
+const NUMERIC_QUERY_OPTIONS = [
+  "blockingTimeout",
+  "blockingTimeoutGrace",
+  "commandTimeout",
+  "connectTimeout",
+  "disconnectTimeout",
+  "keepAlive",
+  "maintRelaxedCommandTimeout",
+  "maintRelaxedSocketTimeout",
+  "maxLoadingRetryTime",
+  "maxRetriesPerRequest",
+  "protocol",
+  "sentinelCommandTimeout",
+  "sentinelMaxConnections",
+  "socketTimeout",
+];
+
+const BOOLEAN_QUERY_OPTIONS = [
+  "autoResendUnfulfilledCommands",
+  "autoResubscribe",
+  "disableClientInfo",
+  "enableAutoPipelining",
+  "enableOfflineQueue",
+  "enableReadyCheck",
+  "failoverDetector",
+  "lazyConnect",
+  "noDelay",
+  "readOnly",
+  "showFriendlyErrorStack",
+  "stringNumbers",
+  "updateSentinels",
+];
+
+function parseURLQueryItem(
+  key: string,
+  value: string
+): string | number | boolean {
   if (key === "family") {
     const intFamily = Number.parseInt(value, 10);
     if (!Number.isNaN(intFamily)) {
       return intFamily;
     }
+  }
+  if (NUMERIC_QUERY_OPTIONS.includes(key) && /^\d+$/.test(value)) {
+    return Number(value);
+  }
+  if (
+    BOOLEAN_QUERY_OPTIONS.includes(key) &&
+    (value === "true" || value === "false")
+  ) {
+    return value === "true";
   }
   return value;
 }
