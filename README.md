@@ -1110,8 +1110,9 @@ Cluster retries for `MOVED`, `ASK`, `TRYAGAIN` and `CLUSTERDOWN` include
 `redis.client.errors.internal=true`. On exhaustion, the final failure has
 `false` and retains the original server error code. If a successful write or
 different errors prevent replay of a Cluster pipeline, each remaining `MOVED`
-or `ASK` counts once with `internal=false` and no retry attribute. Direct
-Redis connections omit these redirects. Ordinary errors omit the retry attribute.
+or `ASK` outside an embedded transaction counts once with `internal=false`
+and no retry attribute. Direct Redis connections omit these redirects.
+Ordinary errors omit the retry attribute.
 Only recognized Redis error codes appear in
 `db.response.status_code` so custom error text cannot create unbounded labels.
 
