@@ -10,6 +10,7 @@ import {
 } from "../errors";
 import { CONNECTION_CLOSED_ERROR_MSG } from "./index";
 import { clientId, DiagnosticEvents, errorChannel } from "./diagnostics";
+import { PACKAGE_VERSION } from "./version";
 
 // Commands may outlive the connection that sent them. Share one weak reference
 // per client and leave the command's promise and retry wrappers untouched.
@@ -196,16 +197,25 @@ export function reportCommandError(
     command.name === "client"
   ) {
     // CLIENT calls from a connect listener share the handshake gate.
-    // Only suppress failures that could come from best-effort setup.
-    const [subcommand, value] = command.args;
-    const { connectionName, disableClientInfo, maintNotifications } =
-      client.options;
-    if (subcommand === "setname" && connectionName && value === connectionName)
+    // Calls matching the configured setup arguments have no separate origin flag.
+    const [subcommand, arg, value] = command.args;
+    const {
+      connectionName,
+      disableClientInfo,
+      clientInfoTag,
+      maintNotifications,
+    } = client.options;
+    if (subcommand === "setname" && connectionName && arg === connectionName)
       return;
-    if (subcommand === "SETINFO" && !disableClientInfo) return;
+    if (subcommand === "SETINFO" && !disableClientInfo) {
+      if (arg === "LIB-VER" && value === PACKAGE_VERSION) return;
+      const name = clientInfoTag ? `ioredis(${clientInfoTag})` : "ioredis";
+      if (arg === "LIB-NAME" && value === name) return;
+    }
     if (
       subcommand === "MAINT_NOTIFICATIONS" &&
-      value === "ON" &&
+      arg === "ON" &&
+      value === "moving-endpoint-type" &&
       client.condition.protocol === 3 &&
       maintNotifications !== "disabled"
     ) {
