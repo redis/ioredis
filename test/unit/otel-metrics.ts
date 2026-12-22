@@ -586,6 +586,58 @@ describe("OpenTelemetry default metrics", () => {
     });
   });
 
+  it("counts EXECABORT once for multiple transaction queueing errors", async () => {
+    const add = enableErrors();
+    new MockServer(30132, ([cmd]) => {
+      if (cmd === "set") return new Error("ERR wrong number of arguments");
+      if (cmd === "exec")
+        return new Error(
+          "EXECABORT Transaction discarded because of previous errors."
+        );
+    });
+    const redis = createRedis({ port: 30132, db: 3 });
+    const transaction = redis.multi([
+      ["set", "a"],
+      ["set", "b"],
+    ]);
+    await assert.rejects(transaction.exec(), /EXECABORT/);
+    sinon.assert.calledOnce(add);
+    const labels = add.firstCall.args[1];
+    expect(labels).to.include({
+      "db.namespace": "3",
+      "db.response.status_code": "EXECABORT",
+      "redis.client.errors.category": "server",
+      "redis.client.errors.internal": false,
+    });
+    expect(labels).not.to.have.property(retryAttempts);
+  });
+
+  it("counts WatchError once when a handoff invalidates a watched transaction", async () => {
+    const add = enableErrors();
+    const source = new MockServer(30124);
+    const target = new MockServer(30125, ([cmd]) => {
+      if (cmd === "get") return "target";
+    });
+    const redis = createRedis({ port: 30124 });
+    await redis.watch("key");
+    source.broadcast(pushFrame("MOVING", 1, 10, "127.0.0.1:30125"));
+    await once(target, "connect");
+    expect(await redis.get("key")).to.equal("target");
+    add.resetHistory();
+    await assert.rejects(redis.multi().set("key", "value").exec(), {
+      name: "WatchError",
+    });
+    sinon.assert.calledOnce(add);
+    const labels = add.firstCall.args[1];
+    expect(labels).to.include({
+      "error.type": "WatchError",
+      "server.port": "30125",
+      "redis.client.errors.category": "other",
+      "redis.client.errors.internal": false,
+    });
+    expect(labels).not.to.have.property(retryAttempts);
+  });
+
   it("reports an unavailable subscriber role without invoking custom commands", async () => {
     const add = enableErrors();
     const script = sinon.spy();
