@@ -574,12 +574,19 @@ describe("OpenTelemetry default metrics", () => {
     }
   });
 
-  it("attributes an unavailable subscriber role to the Cluster even with a diagnosticRef command", async () => {
+  it("reports an unavailable subscriber role without invoking custom commands", async () => {
     const add = sinon.spy();
     enableErrors(add);
     const host = "127.0.0.1";
     const port = 30130;
-    new MockServer(port, undefined, [[0, 16383, [host, port]]]);
+    const script = sinon.spy();
+    new MockServer(
+      port,
+      ([cmd]) => {
+        if (cmd === "eval" || cmd === "evalsha") script();
+      },
+      [[0, 16383, [host, port]]]
+    );
     const cluster = new copy.Cluster([{ host, port }], {
       enableReadyCheck: false,
       subscriberNodeRole: "slave",
@@ -587,11 +594,11 @@ describe("OpenTelemetry default metrics", () => {
     });
     try {
       await once(cluster, "ready");
-      cluster.defineCommand("diagnosticRef", {
-        numberOfKeys: 0,
-        lua: "return 1",
-      });
+      for (const name of ["diagnosticRef", "rejectLocal"]) {
+        cluster.defineCommand(name, { numberOfKeys: 0, lua: "return 1" });
+      }
       await assert.rejects(cluster.subscribe("channel"), /No node matching/);
+      sinon.assert.notCalled(script);
       sinon.assert.calledOnce(add);
       expect(add.firstCall.args[1]).to.include({ component: "cart" });
       expect(add.firstCall.args[1]).not.to.have.property("server.address");

@@ -100,6 +100,26 @@ export type ClusterStatus =
   | "reconnecting"
   | "disconnecting";
 
+// A local rejection or queue timeout belongs to the Cluster, even if a
+// previous attempt reached a node. Redis takes ownership when sent.
+function ownLocalCommand(
+  cluster: Cluster<ReplyMappingMode>,
+  command: Command
+): void {
+  if (errorChannel.hasSubscribers && !command.isSettled) {
+    setCommandOwner(command, cluster);
+  }
+}
+
+function rejectLocal(
+  cluster: Cluster<ReplyMappingMode>,
+  command: Command,
+  error: Error
+): void {
+  ownLocalCommand(cluster, command);
+  command.reject(error);
+}
+
 /**
  * Client for the official Redis Cluster
  */
@@ -686,7 +706,7 @@ class Cluster<
       this.connect().catch(noop);
     }
     if (this.status === "end") {
-      this.rejectLocal(command, new Error(CONNECTION_CLOSED_ERROR_MSG));
+      rejectLocal(this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
       return command.promise;
     }
     if (
@@ -801,7 +821,7 @@ class Cluster<
 
     function tryConnection(random?: boolean, asking?: string) {
       if (_this.status === "end") {
-        _this.rejectLocal(command, new AbortError("Cluster is ended."));
+        rejectLocal(_this, command, new AbortError("Cluster is ended."));
         return;
       }
       let redis;
@@ -836,7 +856,8 @@ class Cluster<
               _this.shardedSubscribers.getResponsibleSubscriber(targetSlot);
 
             if (!sub) {
-              _this.rejectLocal(
+              rejectLocal(
+                _this,
                 command,
                 new AbortError(`No sharded subscriber for slot: ${targetSlot}`)
               );
@@ -858,7 +879,8 @@ class Cluster<
             if (status !== -1) {
               redis = sub.getInstance();
             } else {
-              _this.rejectLocal(
+              rejectLocal(
+                _this,
                 command,
                 new AbortError(
                   "Possible CROSSSLOT error: All channels must hash to the same slot"
@@ -868,7 +890,8 @@ class Cluster<
           } else {
             redis = _this.subscriber.getInstance();
             if (!redis && _this.options.subscriberNodeRole !== "all") {
-              _this.rejectLocal(
+              rejectLocal(
+                _this,
                 command,
                 new AbortError(
                   `No node matching subscriberNodeRole "${_this.options.subscriberNodeRole}" is available for the cluster subscriber`
@@ -879,7 +902,8 @@ class Cluster<
           }
 
           if (!redis) {
-            _this.rejectLocal(
+            rejectLocal(
+              _this,
               command,
               new AbortError("No subscriber for the cluster")
             );
@@ -929,7 +953,7 @@ class Cluster<
             ) {
               _this.refreshSlotsCache();
             }
-            _this.rejectLocal(command, new Error(CONNECTION_CLOSED_ERROR_MSG));
+            rejectLocal(_this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
             return;
           }
           if (!redis) {
@@ -945,7 +969,7 @@ class Cluster<
             redis.status !== "ready" &&
             redis.status !== "wait"
           ) {
-            _this.rejectLocal(command, new Error(CONNECTION_CLOSED_ERROR_MSG));
+            rejectLocal(_this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
             return;
           }
         }
@@ -954,7 +978,7 @@ class Cluster<
         }
       }
       if (!redis && _this.options.enableOfflineQueue) {
-        _this.ownLocalCommand(command);
+        ownLocalCommand(_this, command);
         // Redis#sendCommand keeps a running timer, so the deadline does not
         // restart once the command reaches a node. Pipelined commands (with a
         // stream) are left alone: Pipeline#fillResult retries them by resetting
@@ -981,7 +1005,8 @@ class Cluster<
       }
 
       if (!redis) {
-        _this.rejectLocal(
+        rejectLocal(
+          _this,
           command,
           new Error(
             "Cluster isn't ready and enableOfflineQueue options is false"
@@ -1020,7 +1045,7 @@ class Cluster<
               },
               (error: Error) => {
                 if (!command.isSettled) {
-                  _this.rejectLocal(command, error);
+                  rejectLocal(_this, command, error);
                 }
               }
             );
@@ -1137,19 +1162,6 @@ class Cluster<
     } else {
       handlers.defaults();
     }
-  }
-
-  // A local rejection or queue timeout belongs to the Cluster, even if a
-  // previous attempt reached a node. Redis takes ownership when sent.
-  private ownLocalCommand(command: Command): void {
-    if (errorChannel.hasSubscribers && !command.isSettled) {
-      setCommandOwner(command, this);
-    }
-  }
-
-  private rejectLocal(command: Command, error: Error): void {
-    this.ownLocalCommand(command);
-    command.reject(error);
   }
 
   private resetOfflineQueue() {
