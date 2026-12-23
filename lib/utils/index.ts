@@ -409,6 +409,11 @@ export function shuffle<T>(array: T[]): T[] {
 export const CONNECTION_CLOSED_ERROR_MSG = "Connection is closed.";
 
 /**
+ * Error message for a command without a reply after `commandTimeout`
+ */
+export const COMMAND_TIMED_OUT_ERROR_MSG = "Command timed out";
+
+/**
  * Whether a connection is restricted to subscriber commands.
  * Only RESP2 has a restricted subscriber mode; with RESP3 (HELLO 3),
  * regular commands remain allowed while subscribed.

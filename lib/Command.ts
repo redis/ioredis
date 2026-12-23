@@ -3,6 +3,7 @@ import type Redis from "./Redis";
 import * as calculateSlot from "./utils/calculateSlot";
 import asCallback from "standard-as-callback";
 import {
+  COMMAND_TIMED_OUT_ERROR_MSG,
   convertBufferToString,
   optimizeErrorStack,
   toArg,
@@ -569,7 +570,7 @@ export default class Command implements Respondable {
           this.reject(
             createTimeoutError
               ? createTimeoutError()
-              : new Error("Command timed out")
+              : new Error(COMMAND_TIMED_OUT_ERROR_MSG)
           );
         }
       }, ms);
@@ -600,7 +601,7 @@ export default class Command implements Respondable {
         this.reject(
           createTimeoutError
             ? createTimeoutError()
-            : new Error("Command timed out")
+            : new Error(COMMAND_TIMED_OUT_ERROR_MSG)
         );
       }
     }, deadline - Date.now());

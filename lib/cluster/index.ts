@@ -16,6 +16,7 @@ import {
   WriteableStream,
 } from "../types";
 import {
+  COMMAND_TIMED_OUT_ERROR_MSG,
   CONNECTION_CLOSED_ERROR_MSG,
   Debug,
   defaults,
@@ -62,6 +63,9 @@ import HimportCoordinator, {
 } from "../himport/HimportCoordinator";
 
 const debug = Debug("cluster");
+
+// Shortest time between two slots refreshes triggered by command timeouts.
+const TIMEOUT_REFRESH_INTERVAL_MS = 1000;
 
 // Keyed by the command's promise rather than the command: a pipeline retried
 // as a whole gives its commands fresh promises and rejects, which must be
@@ -131,6 +135,7 @@ class Cluster<
   private slotsTimer: ReturnType<typeof setTimeout> | null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null;
   private isRefreshing = false;
+  private lastTimeoutRefresh = -Infinity;
   private _refreshSlotsCacheCallbacks = [];
   private _autoPipelines: Map<string, typeof Pipeline> = new Map();
   private _runningAutoPipelines: Set<string> = new Set();
@@ -1030,6 +1035,9 @@ class Cluster<
    * @ignore
    */
   handleError(error: Error, ttl: { value?: any }, handlers) {
+    if (error.message === COMMAND_TIMED_OUT_ERROR_MSG) {
+      this.refreshSlotsCacheAfterTimeout();
+    }
     if (typeof ttl.value === "undefined") {
       ttl.value = this.options.maxRedirections;
     } else {
@@ -1089,6 +1097,24 @@ class Cluster<
     } else {
       handlers.defaults();
     }
+  }
+
+  /**
+   * A node that hangs or drops off the network neither answers MOVED nor
+   * closes its connection, so a timeout can be the only sign that another node
+   * took over its slots. A busy node times out as well, hence the limit.
+   */
+  private refreshSlotsCacheAfterTimeout() {
+    const now = performance.now();
+    if (
+      this.status !== "ready" ||
+      now - this.lastTimeoutRefresh < TIMEOUT_REFRESH_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastTimeoutRefresh = now;
+    debug("refreshing slot caches... (triggered by a command timeout)");
+    this.refreshSlotsCache();
   }
 
   private resetOfflineQueue() {
