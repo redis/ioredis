@@ -1389,6 +1389,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     if ("path" in this.options && this.options.path) {
       return { address: this.options.path, port: undefined };
     }
+    if (this.connector instanceof SentinelConnector) {
+      const resolved = this.connector.getResolvedAddress();
+      if (resolved) {
+        return { address: resolved.host, port: resolved.port };
+      }
+    }
     return {
       address: ("host" in this.options && this.options.host) || "localhost",
       port: ("port" in this.options && this.options.port) || 6379,
