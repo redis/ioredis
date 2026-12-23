@@ -572,6 +572,12 @@ function getParserTypeMapping(parserOptions: ParserOptions): TypeMapping {
 
 const remainingRepliesMap = new WeakMap<Respondable, number>();
 
+export function resetRemainingReplies(commandQueue: Deque<CommandItem>): void {
+  for (let i = 0; i < commandQueue.length; i++) {
+    remainingRepliesMap.delete(commandQueue.peekAt(i).command);
+  }
+}
+
 function fillSubCommand(command: Respondable, count: string | Buffer | number) {
   let remainingReplies = remainingRepliesMap.has(command)
     ? remainingRepliesMap.get(command)
