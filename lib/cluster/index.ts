@@ -713,6 +713,11 @@ class Cluster<
 
       const reject = command.reject;
       command.reject = function (err) {
+        if (command.isSettled) {
+          // It timed out before its connection closed or answered, so the
+          // caller already has an error and it must not be sent again.
+          return;
+        }
         const partialTry = tryConnection.bind(null, true);
         _this.handleError(err, ttl, {
           moved: function (slot, key) {

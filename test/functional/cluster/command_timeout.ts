@@ -10,12 +10,15 @@ describe("cluster:command timeout", () => {
   let cluster: Cluster;
   let slotTable: unknown[];
   let primaryHangs: boolean;
+  let received: string[];
 
   beforeEach(() => {
     slotTable = [[0, 16383, primary, replica]];
     primaryHangs = false;
+    received = [];
     for (const port of [30001, 30002]) {
       new MockServer(port, (argv, _socket, flags) => {
+        received.push(`${argv[0]} on ${port}`);
         if (port === 30001 && primaryHangs) {
           // Like a frozen process: the connection stays open, without replies.
           flags.hang = true;
@@ -85,6 +88,20 @@ describe("cluster:command timeout", () => {
   it("should find the new primary when maxRedirections is 0", async () => {
     await connect({ maxRedirections: 0 });
     await expectFailover(() => cluster.get("foo"));
+  });
+
+  it("should not run a timed out command on the new primary", async () => {
+    await connect({ retryDelayOnFailover: 1 });
+    const removed = new Promise((resolve) => cluster.once("-node", resolve));
+    await expectFailover(() => cluster.incr("foo"));
+
+    // Closing the old connection rejects the commands that still wait on it.
+    await removed;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(received.filter((command) => command.startsWith("incr"))).to.eql([
+      "incr on 30001",
+      "incr on 30002",
+    ]);
   });
 
   it("should refresh the slots at most once a second while commands time out", async () => {
