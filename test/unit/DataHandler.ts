@@ -441,6 +441,35 @@ describe("DataHandler", () => {
     expect(options).to.deep.equal({ offlineQueue: false });
   });
 
+  it("applies command reply transformers to non-pipelined RESP3 transaction results | https://github.com/redis/ioredis/issues/2378", async () => {
+    const setup = setupDataHandler();
+    setup.redis.condition.protocol = 3;
+    setup.redis.condition.replyMapping = "legacy";
+    const context = { protocol: 3 as const, replyMapping: "legacy" as const };
+    const multi = new Command("multi", [], { replyEncoding: "utf8" });
+    const zrange = new Command("zrange", ["z", "0", "-1", "WITHSCORES"], {
+      replyEncoding: "utf8",
+    });
+    const exec = new Command("exec", [], { replyEncoding: "utf8" });
+    multi.setReplyContext(context);
+    zrange.setReplyContext(context);
+    exec.setReplyContext(context);
+
+    setup.redis.commandQueue.push({ command: multi, select: 0 });
+    setup.write("+OK\r\n");
+    expect(await multi.promise).to.equal("OK");
+
+    setup.redis.commandQueue.push({ command: zrange, select: 0 });
+    setup.write("+QUEUED\r\n");
+    expect(await zrange.promise).to.equal("QUEUED");
+
+    setup.redis.commandQueue.push({ command: exec, select: 0 });
+    setup.write(
+      "*1\r\n*2\r\n*2\r\n$1\r\na\r\n$1\r\n1\r\n*2\r\n$1\r\nb\r\n$1\r\n2\r\n"
+    );
+    expect(await exec.promise).to.deep.equal([["a", "1", "b", "2"]]);
+  });
+
   it("treats MONITOR lines in the same chunk as the MONITOR reply as monitor data | https://github.com/redis/ioredis/issues/2329", async () => {
     const setup = setupDataHandler();
     setup.redis.mode = "monitor";

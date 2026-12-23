@@ -86,6 +86,9 @@ export default class DataHandler {
     notification: MaintenanceNotification
   ) => void | Promise<void>;
   private readonly onData: (data: Buffer) => void;
+  // Commands queued by a non-pipelined MULTI, in reply order, so their reply
+  // transformers can be applied to the matching EXEC results under RESP3.
+  private transactionCommands: Command[] | null = null;
 
   constructor(private redis: DataHandledable, parserOptions: ParserOptions) {
     // Parser options can't change over the lifetime of a connection, so the
@@ -125,6 +128,7 @@ export default class DataHandler {
   ): void {
     this.redis = redis;
     this.onMaintenanceNotification = onMaintenanceNotification;
+    this.transactionCommands = null;
     // prependListener ensures the parser receives and processes data before socket timeout checks are performed
     redis.stream.prependListener("data", this.onData);
     // prependListener() doesn't enable flowing mode automatically - we need to resume the stream manually
@@ -172,6 +176,16 @@ export default class DataHandler {
       this.redis.emit("moved");
     }
 
+    const commandName = item.command.name.toLowerCase();
+    if (
+      !item.stream &&
+      (commandName === "exec" ||
+        commandName === "discard" ||
+        commandName === "reset")
+    ) {
+      this.transactionCommands = null;
+    }
+
     this.redis.handleReconnection(err, item);
   }
 
@@ -216,6 +230,7 @@ export default class DataHandler {
         // monitoring now so they are not taken as replies to queued commands.
         this.redis.status = "monitoring";
       }
+      this.handleTransactionReply(item, reply);
       item.command.resolve(reply);
     }
   }
@@ -439,6 +454,54 @@ export default class DataHandler {
     return true;
   }
 
+  private handleTransactionReply(item: CommandItem, reply: ReplyData): void {
+    // Pipelined transactions apply their own transformers in
+    // Pipeline#fillResult, so only record direct commands here.
+    if (item.stream) {
+      return;
+    }
+
+    const command = item.command as Command;
+    const name = command.name.toLowerCase();
+    if (name === "multi") {
+      this.transactionCommands = [];
+      return;
+    }
+
+    if (name === "discard" || name === "reset") {
+      this.transactionCommands = null;
+      return;
+    }
+
+    if (name === "exec") {
+      const queued = this.transactionCommands;
+      this.transactionCommands = null;
+      if (
+        queued &&
+        Array.isArray(reply) &&
+        this.redis.condition?.protocol === 3 &&
+        this.redis.condition?.replyMapping === "legacy"
+      ) {
+        const count = Math.min(queued.length, reply.length);
+        for (let i = 0; i < count; i++) {
+          if (reply[i] instanceof Error) {
+            continue;
+          }
+          try {
+            reply[i] = queued[i].transformReply(reply[i] as any) as ReplyData;
+          } catch (err) {
+            reply[i] = err as any;
+          }
+        }
+      }
+      return;
+    }
+
+    if (this.transactionCommands && isQueuedReply(reply)) {
+      this.transactionCommands.push(command);
+    }
+  }
+
   private handleMonitorReply(reply: ReplyData): boolean {
     if (this.redis.status !== "monitoring") {
       return false;
@@ -619,4 +682,11 @@ function fillUnsubCommand(
   }
   remainingRepliesMap.set(command, remainingReplies);
   return false;
+}
+
+function isQueuedReply(reply: ReplyData): boolean {
+  if (Buffer.isBuffer(reply)) {
+    return reply.toString() === "QUEUED";
+  }
+  return reply === "QUEUED";
 }
