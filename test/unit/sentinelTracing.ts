@@ -10,8 +10,7 @@ describe("Sentinel tracing", () => {
       name: "mymaster",
       sentinels: [{ host: "127.0.0.1", port: 26379 }],
     } as any);
-    const connector = (redis as any)
-      .connector as unknown as SentinelConnector;
+    const connector = (redis as any).connector as unknown as SentinelConnector;
     sinon.stub(connector, "getResolvedAddress").returns({
       host: "127.0.0.1",
       port: 36380,
