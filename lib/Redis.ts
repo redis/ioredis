@@ -154,6 +154,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   private staleWatch = false;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private offlineQueue: Deque;
+  // Commands in flight when the last ready connection closed, kept to be resent
+  private prevCommandQueue?: Deque<CommandItem> | null;
   private connectionEpoch = 0;
   private retryAttempts = 0;
   private manuallyClosing = false;
@@ -340,7 +342,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         }) as Promise<NetStream>,
         function (err: Error | null, stream?: NetStream) {
           if (err) {
-            _this.flushQueue(err);
+            _this.flushQueue(err, { prevCommandQueue: true });
             _this.silentEmit("error", err);
             reject(err);
             _this.setStatus("end");
@@ -466,7 +468,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       // scheduled, so nothing would ever emit "end": end it here.
       this.manuallyClosing = false;
       this.setStatus("end");
-      this.flushQueue(new Error(CONNECTION_CLOSED_ERROR_MSG));
+      this.flushQueue(new Error(CONNECTION_CLOSED_ERROR_MSG), {
+        prevCommandQueue: true,
+      });
     } else if (this.status === "wait") {
       eventHandler.closeHandler(this)();
     } else {
@@ -1534,6 +1538,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     options = defaults({}, options, {
       offlineQueue: true,
       commandQueue: true,
+      prevCommandQueue: false,
     });
 
     let item;
@@ -1552,6 +1557,13 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         while ((item = this.commandQueue.shift())) {
           item.command.reject(error);
         }
+      }
+    }
+
+    // `commandQueue` no longer has these once a reconnect attempt got a socket
+    if (options.prevCommandQueue && this.prevCommandQueue) {
+      while ((item = this.prevCommandQueue.shift())) {
+        item.command.reject(error);
       }
     }
   }

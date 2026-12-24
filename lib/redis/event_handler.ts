@@ -439,7 +439,9 @@ export function closeHandler(self) {
 
   function close() {
     self.setStatus("end");
-    self.flushQueue(new Error(CONNECTION_CLOSED_ERROR_MSG));
+    self.flushQueue(new Error(CONNECTION_CLOSED_ERROR_MSG), {
+      prevCommandQueue: true,
+    });
   }
 }
 
