@@ -54,6 +54,7 @@ export interface Condition {
 export type FlushQueueOptions = {
   offlineQueue?: boolean;
   commandQueue?: boolean;
+  prevCommandQueue?: boolean;
 };
 
 export interface DataHandledable extends EventEmitter {
