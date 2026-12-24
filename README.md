@@ -1275,7 +1275,7 @@ A typical redis cluster contains three or more masters and several slaves for ea
 
 1. "all": Send write queries to masters and read queries to masters or slaves randomly.
 2. "slave": Send write queries to masters and read queries to slaves.
-3. a custom `function(nodes, command): node`: Will choose the custom function to select to which node to send read queries (write queries keep being sent to master). The first node in `nodes` is always the master serving the relevant slots. If the function returns an array of nodes, a random node of that list will be selected.
+3. a custom `function(nodes, command): node`: Will choose the custom function to select to which node to send read queries (write queries keep being sent to master). The first node in `nodes` is the master serving the relevant slots. Nodes that are currently disconnected are left out, so while the master is down, the first node is a slave. If the function returns an array of nodes, a random node of that list will be selected.
 
 For example:
 
