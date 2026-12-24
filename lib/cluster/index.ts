@@ -861,15 +861,19 @@ class Cluster<
             if (typeof targetSlot === "number" && _this.slots[targetSlot]) {
               const nodeKeys = _this.slots[targetSlot];
               if (typeof to === "function") {
-                const nodes = nodeKeys.map(function (key) {
-                  return _this.connectionPool.getInstanceByKey(key);
-                });
-                redis = to(nodes, command);
-                if (Array.isArray(redis)) {
-                  redis = sample(redis);
-                }
-                if (!redis) {
-                  redis = nodes[0];
+                // A disconnected node leaves the pool, but stays in the slot
+                // cache until the next refresh.
+                const nodes = nodeKeys
+                  .map((key) => _this.connectionPool.getInstanceByKey(key))
+                  .filter(Boolean);
+                if (nodes.length) {
+                  redis = to(nodes, command);
+                  if (Array.isArray(redis)) {
+                    redis = sample(redis);
+                  }
+                  if (!redis) {
+                    redis = nodes[0];
+                  }
                 }
               } else {
                 let key: string;

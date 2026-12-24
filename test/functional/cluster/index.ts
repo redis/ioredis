@@ -1,3 +1,4 @@
+import { once } from "events";
 import MockServer from "../../helpers/mock_server";
 import { expect } from "chai";
 import { Cluster, default as Redis } from "../../../lib";
@@ -269,6 +270,55 @@ describe("cluster", () => {
             done();
           });
         });
+      });
+
+      // Closes the node's connections and waits until it has left the pool.
+      async function loseNode(cluster: Cluster, server: MockServer) {
+        const node = cluster
+          .nodes()
+          .find(({ options }) => options.port === server["port"]);
+        await node.ping();
+        const removed = new Promise<void>((resolve) => {
+          cluster.on("-node", (redis) => redis === node && resolve());
+        });
+        server.getAllClients().forEach((client) => client.destroy());
+        await removed;
+      }
+
+      it("should only be given the nodes that are in the pool", async function () {
+        const calls: number[][] = [];
+        const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+          scaleReads: (nodes: Redis[]) => {
+            calls.push(nodes.map((node) => node.options.port));
+            return nodes.slice(1);
+          },
+        });
+        await once(cluster, "ready");
+
+        await loseNode(cluster, this.node3);
+        expect(await cluster.get("foo")).to.equal(30004);
+
+        await loseNode(cluster, this.node1);
+        expect(await cluster.get("foo")).to.equal(30004);
+
+        expect(calls).to.eql([[30001, 30004], [30004]]);
+        cluster.disconnect();
+      });
+
+      it("should not be called when none of the slot's nodes is in the pool", async function () {
+        const scaleReads = sinon.spy((nodes: Redis[]) => nodes[0]);
+        const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+          scaleReads,
+        });
+        await once(cluster, "ready");
+
+        await loseNode(cluster, this.node1);
+        await loseNode(cluster, this.node3);
+        await loseNode(cluster, this.node4);
+
+        expect(await cluster.get("foo")).to.equal(30002);
+        expect(scaleReads.callCount).to.equal(0);
+        cluster.disconnect();
       });
     });
 
