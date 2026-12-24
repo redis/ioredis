@@ -283,4 +283,28 @@ describe("cluster:pipeline redirection", function () {
       cluster.disconnect();
     }
   });
+
+  it("retries a MULTI/EXEC until the migration that splits its keys ends", async () => {
+    const [migrating] = await tagsOn(source, 1, "redir-multi-split");
+    const moved = `{${migrating.tag}}moved`;
+    const kept = `{${migrating.tag}}kept`;
+    await admin[source].mset(moved, "1", kept, "2");
+    const cluster = new Cluster([{ host: "127.0.0.1", port: source }]);
+    try {
+      await cluster.get(kept);
+      await startMigration(migrating.slot, source, target, [moved]);
+
+      const result = cluster.multi().incr(moved).incr(kept).exec();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await finishMigration(migrating.slot, source, target);
+
+      expect(await result).to.eql([
+        [null, 2],
+        [null, 3],
+      ]);
+      expect(await admin[target].mget(moved, kept)).to.eql(["2", "3"]);
+    } finally {
+      cluster.disconnect();
+    }
+  });
 });

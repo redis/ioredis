@@ -108,6 +108,68 @@ describe("cluster:transaction", () => {
       });
   });
 
+  // While a slot is being migrated, its old owner answers ASK for a key that
+  // has moved, and the new owner answers TRYAGAIN until the other keys follow.
+  it("should retry on TRYAGAIN after an ASK redirection", async () => {
+    const slotTable = [
+      [0, 12181, ["127.0.0.1", 30001]],
+      [12182, 16383, ["127.0.0.1", 30002]],
+    ];
+    const received: string[] = [];
+    let execs = 0;
+    new MockServer(30001, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (["asking", "multi", "get", "exec"].includes(argv[0])) {
+        received.push(argv[0]);
+      }
+      if (argv[0] === "get") {
+        return "QUEUED";
+      }
+      if (argv[0] === "exec") {
+        return ++execs === 1
+          ? new Error("TRYAGAIN Multiple keys request during rehashing of slot")
+          : ["1", "2"];
+      }
+    });
+    new MockServer(30002, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" && argv[1] === "{foo}moved") {
+        return new Error("ASK " + calculateSlot("foo") + " 127.0.0.1:30001");
+      }
+      if (argv[0] === "get") {
+        return "QUEUED";
+      }
+      if (argv[0] === "exec") {
+        return new Error(
+          "EXECABORT Transaction discarded because of previous errors."
+        );
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: "30001" }], {
+      retryDelayOnTryAgain: 1,
+    });
+    try {
+      const result = await cluster
+        .multi()
+        .get("{foo}moved")
+        .get("{foo}kept")
+        .exec();
+      expect(result).to.eql([
+        [null, "1"],
+        [null, "2"],
+      ]);
+      const attempt = ["asking", "multi", "get", "get", "exec"];
+      expect(received).to.eql([...attempt, ...attempt]);
+    } finally {
+      cluster.disconnect();
+    }
+  });
+
   it("should not print unhandled warnings", (done) => {
     const errorMessage = "Connection is closed.";
     const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];

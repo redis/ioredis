@@ -167,7 +167,12 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
             retriable = false;
             break;
           }
-        } else if (!command.inTransaction && !isReadOnly(command)) {
+        } else if (
+          // An ASKING added for an earlier ASK redirection changes nothing
+          !command.ignore &&
+          !command.inTransaction &&
+          !isReadOnly(command)
+        ) {
           retriable = false;
           break;
         }
