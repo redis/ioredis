@@ -1,3 +1,4 @@
+import { isUtf8 } from "buffer";
 import { CommandNameFlags } from "./Command";
 
 type AddSet = CommandNameFlags["ENTER_SUBSCRIBER_MODE"][number];
@@ -14,9 +15,9 @@ export type ChannelName = string | Buffer | number;
 // by their utf8 rendering: names that are distinct as bytes can render alike
 // (e.g. the invalid sequences `<80>` and `<81>`, which both decode to U+FFFD),
 // and sharing a key would drop one of them from the set. `latin1` maps every
-// byte to one code unit, so the key round-trips the exact bytes. The value
-// keeps the utf8 rendering, which is what `channels()` hands back.
-type ChannelSet = Map<string, string>;
+// byte to one code unit, so the key round-trips the exact bytes. The value is
+// sent back to Redis when restoring subscriptions after a reconnect.
+type ChannelSet = Map<string, string | Buffer>;
 
 function channelKey(channel: ChannelName): string {
   return (
@@ -24,8 +25,12 @@ function channelKey(channel: ChannelName): string {
   ).toString("latin1");
 }
 
-function channelName(channel: ChannelName): string {
-  return Buffer.isBuffer(channel) ? channel.toString() : String(channel);
+function channelName(channel: ChannelName): string | Buffer {
+  if (!Buffer.isBuffer(channel)) {
+    return String(channel);
+  }
+  // Copy non-UTF-8 names so we don't retain the entire reply buffer.
+  return isUtf8(channel) ? channel.toString() : Buffer.from(channel);
 }
 
 /**
@@ -46,7 +51,7 @@ export default class SubscriptionSet {
     this.set[mapSet(set)].delete(channelKey(channel));
   }
 
-  channels(set: AddSet | DelSet): string[] {
+  channels(set: AddSet | DelSet): (string | Buffer)[] {
     return Array.from(this.set[mapSet(set)].values());
   }
 

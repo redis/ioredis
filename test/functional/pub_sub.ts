@@ -1,4 +1,5 @@
 import Redis from "../../lib/Redis";
+import { once } from "events";
 import { expect } from "chai";
 import { isReCluster } from "../helpers/re-config";
 
@@ -292,6 +293,28 @@ describe("pub/sub", function () {
       });
       redis.disconnect(true);
     });
+  });
+
+  it("restores distinct binary channels after reconnecting", async () => {
+    const redis = new Redis();
+    const pub = new Redis();
+    // Both names decode to the same replacement character in UTF-8.
+    const channels = [Buffer.from([0x80]), Buffer.from([0x81])];
+    try {
+      await redis.subscribe(...channels);
+      const ready = once(redis, "ready");
+      redis.disconnect(true);
+      await ready;
+      // Wait for the resubscription acknowledgements before publishing.
+      await redis.ping();
+
+      for (const channel of channels) {
+        expect(await pub.publish(channel, "hello")).to.equal(1);
+      }
+    } finally {
+      redis.disconnect();
+      pub.disconnect();
+    }
   });
 
   it("should restore subscription after reconnecting(psubscribe)", (done) => {
