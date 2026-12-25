@@ -645,6 +645,52 @@ describe("Command", () => {
         expect(command.extractBlockingTimeout()).to.equal(5000);
       });
 
+      it("does not treat a stream named BLOCK as the BLOCK option", () => {
+        const command = new Command("xread", ["STREAMS", "block", "5000"]);
+        expect(command.extractBlockingTimeout()).to.be.null;
+      });
+
+      it("does not treat a group or consumer named BLOCK as the BLOCK option", () => {
+        const consumer = new Command("xreadgroup", [
+          "GROUP",
+          "g",
+          "block",
+          "STREAMS",
+          "s",
+          "0",
+        ]);
+        expect(consumer.extractBlockingTimeout()).to.be.null;
+
+        const group = new Command("xreadgroup", [
+          "GROUP",
+          "block",
+          "5000",
+          "BLOCK",
+          2000,
+          "STREAMS",
+          "s",
+          "0",
+        ]);
+        expect(group.extractBlockingTimeout()).to.equal(2000);
+      });
+
+      it("finds BLOCK after COUNT and NOACK options", () => {
+        const command = new Command("xreadgroup", [
+          "GROUP",
+          "g",
+          "c",
+          "COUNT",
+          10,
+          "NOACK",
+          "BLOCK",
+          2000,
+          "STREAMS",
+          "block",
+          "0",
+        ]);
+        expect(command.extractBlockingTimeout()).to.equal(2000);
+      });
+
       it("handles BLOCK as Buffer token", () => {
         const command = new Command("xread", [
           Buffer.from("BLOCK"),

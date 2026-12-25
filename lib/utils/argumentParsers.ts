@@ -73,9 +73,24 @@ export const parseSecondsArgument = (
 export const parseBlockOption = (
   args: CommandParameter[]
 ): number | null | undefined => {
+  // BLOCK is only an option before the STREAMS keyword:
+  //   XREAD [COUNT count] [BLOCK milliseconds] STREAMS key [key ...] id [id ...]
+  //   XREADGROUP GROUP group consumer [COUNT count] [BLOCK milliseconds]
+  //     [NOACK] STREAMS key [key ...] id [id ...]
+  // Scanning the whole argument list mistook a stream, group or consumer
+  // named "block" for the option, taking the following id or name as the
+  // duration (or failing to parse it and dropping the blocking timeout).
   for (let i = 0; i < args.length; i++) {
-    const token = parseStringArgument(args[i]);
-    if (token && token.toLowerCase() === "block") {
+    const token = parseStringArgument(args[i])?.toLowerCase();
+    if (token === "streams") {
+      break;
+    }
+    if (token === "group") {
+      // Skip the group and consumer names, whatever they are called.
+      i += 2;
+    } else if (token === "count") {
+      i += 1;
+    } else if (token === "block") {
       const duration = parseNumberArgument(args[i + 1]);
       if (duration === undefined) {
         return undefined;
