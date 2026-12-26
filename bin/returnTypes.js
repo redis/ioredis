@@ -388,9 +388,9 @@ module.exports = {
   wait: "number",
   watch: "'OK'",
   zadd: (types) => {
-    if (types.find((type) => type.includes("INCR"))) {
-      // INCR returns the new score (a DOUBLE), or null when NX/XX skips the add.
-      if (types.find((type) => type.includes("XX") || type.includes("NX"))) {
+    if (hasToken(types, "INCR")) {
+      // INCR returns the new score, or null when a condition skips the update.
+      if (hasToken(types, ["NX", "XX", "GT", "LT"])) {
         return { resp2: "string | null", resp3: "Resp3Double<string> | null" };
       }
       return { resp2: "string", resp3: "Resp3Double<string>" };
