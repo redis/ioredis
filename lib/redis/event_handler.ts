@@ -377,6 +377,10 @@ export function closeHandler(self) {
       clearTimeout(self.socketTimeoutTimer);
       self.socketTimeoutTimer = undefined;
     }
+    if (self.readyCheckTimer !== undefined) {
+      clearTimeout(self.readyCheckTimer);
+      self.readyCheckTimer = undefined;
+    }
 
     if (self.commandQueue.length) {
       abortIncompletePipelines(self.commandQueue);
