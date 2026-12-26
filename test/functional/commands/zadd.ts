@@ -21,6 +21,14 @@ for (const { name, opts } of RESP_CONFIGS) {
       expect(await redis.zadd(key, 1, "a", 2, "b")).to.equal(2);
     });
 
+    it("returns null when GT or LT prevents an increment", async () => {
+      const key = `zadd:${Date.now()}`;
+      await redis.zadd(key, 1, "member");
+
+      expect(await redis.zadd(key, "GT", "INCR", -1, "member")).to.equal(null);
+      expect(await redis.zadd(key, "LT", "INCR", 1, "member")).to.equal(null);
+    });
+
     it("returns the new score with INCR", async () => {
       const key = `zadd:${Date.now()}`;
       await redis.zadd(key, 1, "member");

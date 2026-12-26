@@ -60,6 +60,10 @@ expectType<Promise<string | null>>(r2.zadd("key", "NX", "INCR", 1, "member"));
 expectType<Promise<number | null>>(r3.zadd("key", "NX", "INCR", 1, "member"));
 expectType<Promise<string | null>>(r2.zadd("key", "XX", "INCR", 1, "member"));
 expectType<Promise<number | null>>(r3.zadd("key", "XX", "INCR", 1, "member"));
+expectType<Promise<string | null>>(r2.zadd("key", "GT", "INCR", -1, "member"));
+expectType<Promise<number | null>>(r3.zadd("key", "GT", "INCR", -1, "member"));
+expectType<Promise<string | null>>(r2.zadd("key", "LT", "INCR", 1, "member"));
+expectType<Promise<number | null>>(r3.zadd("key", "LT", "INCR", 1, "member"));
 
 expectType<Promise<[key: string, member: string, score: string] | null>>(
   r2.bzpopmin("key", 1),
@@ -245,6 +249,12 @@ expectType<Promise<(number | null)[]>>(
 
 expectType<Promise<Buffer>>(r2.zaddBuffer("key", "INCR", 1, "member"));
 expectType<Promise<number>>(r3.zaddBuffer("key", "INCR", 1, "member"));
+expectType<Promise<Buffer | null>>(
+  r2.zaddBuffer("key", "GT", "INCR", -1, "member"),
+);
+expectType<Promise<number | null>>(
+  r3.zaddBuffer("key", "LT", "CH", "INCR", 1, "member"),
+);
 
 expectType<Promise<Buffer[]>>(r2.configBuffer("GET", "maxmemory"));
 expectType<Promise<Record<string, Buffer>>>(
