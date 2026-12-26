@@ -448,6 +448,9 @@ class Cluster<
    */
   disconnect(reconnect = false) {
     const status = this.status;
+    if (status === "end") {
+      return;
+    }
     this.setStatus("disconnecting");
 
     if (!reconnect) {
@@ -480,6 +483,9 @@ class Cluster<
    */
   quit(callback?: Callback<"OK">): Promise<"OK"> {
     const status = this.status;
+    if (status === "end") {
+      return asCallback(Promise.resolve<"OK">("OK"), callback);
+    }
     this.setStatus("disconnecting");
 
     this.manuallyClosing = true;

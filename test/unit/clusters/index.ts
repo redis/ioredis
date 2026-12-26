@@ -2,6 +2,7 @@ import { nodeKeyToRedisOptions } from "../../../lib/cluster/util";
 import { Cluster } from "../../../lib";
 import Command from "../../../lib/Command";
 import { WriteableStream } from "../../../lib/types";
+import { rejects } from "assert";
 import * as sinon from "sinon";
 import { expect } from "chai";
 
@@ -71,6 +72,58 @@ describe("cluster", () => {
         // @ts-expect-error
         cluster.nodes("invalid");
       }).to.throw(/Invalid role/);
+    });
+  });
+
+  describe("after the cluster has ended", () => {
+    let cluster: Cluster;
+
+    beforeEach(() => {
+      cluster = new Cluster([{ port: 7777 }], {
+        lazyConnect: true,
+        clusterRetryStrategy: () => null,
+      });
+      cluster.disconnect();
+      expect(cluster.status).to.equal("end");
+    });
+
+    async function expectGetToReject() {
+      const get = cluster.get("foo");
+      expect(cluster["offlineQueue"].length).to.equal(0);
+      await rejects(get, { message: "Connection is closed." });
+    }
+
+    it("stays ended after a second disconnect()", async () => {
+      cluster.disconnect();
+      expect(cluster.status).to.equal("end");
+      await expectGetToReject();
+    });
+
+    it("does not emit shutdown events again on disconnect()", async () => {
+      // Let the first disconnect's nextTick events fire.
+      await new Promise((resolve) => setImmediate(resolve));
+      const onShutdown = sinon.spy();
+      cluster.on("disconnecting", onShutdown);
+      cluster.on("close", onShutdown);
+      cluster.on("end", onShutdown);
+
+      cluster.disconnect();
+      await new Promise((resolve) => setImmediate(resolve));
+      sinon.assert.notCalled(onShutdown);
+    });
+
+    it("rejects commands after disconnect(true)", async () => {
+      cluster.disconnect(true);
+      await expectGetToReject();
+      expect(cluster.status).to.equal("end");
+    });
+
+    it("resolves quit() without leaving the ended state", async () => {
+      const callback = sinon.spy();
+      expect(await cluster.quit(callback)).to.equal("OK");
+      sinon.assert.calledOnceWithExactly(callback, null, "OK");
+      expect(cluster.status).to.equal("end");
+      await expectGetToReject();
     });
   });
 
