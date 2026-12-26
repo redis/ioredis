@@ -314,8 +314,8 @@ module.exports = {
       ? "string[] | null"
       : "string | null";
   },
-  rpoplpush: "string",
-  lmove: "string",
+  rpoplpush: "string | null",
+  lmove: "string | null",
   lmovem: "string[] | null",
   rpush: "number",
   rpushx: "number",

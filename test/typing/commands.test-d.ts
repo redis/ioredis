@@ -121,6 +121,18 @@ expectType<Promise<Buffer | null>>(redis.lpopBuffer("key"));
 expectType<Promise<string[] | null>>(redis.lpop("key", 17));
 expectType<Promise<Buffer[] | null>>(redis.lpopBuffer("key", 17));
 
+// LMOVE / RPOPLPUSH
+expectType<Promise<string | null>>(
+  redis.lmove("source", "destination", "RIGHT", "LEFT")
+);
+expectType<Promise<Buffer | null>>(
+  redis.lmoveBuffer("source", "destination", "LEFT", "RIGHT")
+);
+expectType<Promise<string | null>>(redis.rpoplpush("source", "destination"));
+expectType<Promise<Buffer | null>>(
+  redis.rpoplpushBuffer("source", "destination")
+);
+
 // LMOVEM / BLMOVEM
 expectType<Promise<string[] | null>>(
   redis.lmovem("source", "destination", "LEFT", "RIGHT")
