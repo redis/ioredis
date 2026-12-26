@@ -715,11 +715,9 @@ class Cluster<
             targetSlot = Number(slot);
             const mapped = _this.natMapper(key);
             const mappedKey = getNodeKey(mapped);
-            // The replicas we know belong to the previous owner, so drop them
-            // until the slots are refreshed.
-            if (_this.slots[slot]?.[0] !== mappedKey) {
-              _this.slots[slot] = [mappedKey];
-            }
+            // The replicas we know may be stale, even if the master is the same,
+            // so only use the redirect target until the slots are refreshed.
+            _this.slots[slot] = [mappedKey];
             _this._groupsBySlot[slot] =
               _this._groupsIds[_this.slots[slot].join(";")];
             if (

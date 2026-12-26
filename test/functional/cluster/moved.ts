@@ -111,6 +111,39 @@ describe("cluster:MOVED", () => {
     });
   });
 
+  it("should not retry on a stale replica when the master is unchanged", (done) => {
+    let movedCount = 0;
+    const slotTable = [[0, 16383, ["127.0.0.1", 30001], ["127.0.0.1", 30002]]];
+    new MockServer(30001, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" && argv[1] === "foo") {
+        return "bar";
+      }
+    });
+    new MockServer(30002, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" && argv[1] === "foo") {
+        movedCount++;
+        return new Error("MOVED " + calculateSlot("foo") + " 127.0.0.1:30001");
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+      scaleReads: "slave",
+    });
+    cluster.get("foo", (err, res) => {
+      cluster.disconnect();
+      expect(err).to.eql(null);
+      expect(res).to.eql("bar");
+      expect(movedCount).to.eql(1);
+      done();
+    });
+  });
+
   it("should auto redirect the command within a pipeline", (done) => {
     let cluster = undefined;
     let moved = false;
