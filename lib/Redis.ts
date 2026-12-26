@@ -158,6 +158,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   private retryAttempts = 0;
   private manuallyClosing = false;
   private socketTimeoutTimer: NodeJS.Timeout | undefined;
+  private readyCheckTimer: NodeJS.Timeout | undefined;
   private [hasHimportCoordinator] = false;
 
   // Prepare autopipelines structures
@@ -460,6 +461,10 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     if (this.reconnectTimeout && !reconnect) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
+    }
+    if (this.readyCheckTimer !== undefined) {
+      clearTimeout(this.readyCheckTimer);
+      this.readyCheckTimer = undefined;
     }
     if (this.status === "reconnecting" && !reconnect) {
       // The socket already closed and its "close" ran before the retry was
@@ -1561,6 +1566,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * process commands.
    */
   private _readyCheck(callback: Callback) {
+    if (this.status === "end") {
+      return;
+    }
     const _this = this;
     this.info(function (err, res) {
       if (err) {
@@ -1599,7 +1607,11 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         debug(
           "Redis server still loading, trying again in " + retryTime + "ms"
         );
-        setTimeout(function () {
+        if (_this.readyCheckTimer !== undefined) {
+          clearTimeout(_this.readyCheckTimer);
+        }
+        _this.readyCheckTimer = setTimeout(function () {
+          _this.readyCheckTimer = undefined;
           _this._readyCheck(callback);
         }, retryTime);
       }
