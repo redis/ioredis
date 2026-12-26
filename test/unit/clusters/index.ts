@@ -65,6 +65,53 @@ describe("cluster", () => {
     expect(cluster.options.slotsRefreshInterval).to.eql(undefined);
   });
 
+  it("stops refreshing slots when the retry strategy gives up after losing all nodes", async () => {
+    stub.restore();
+    stub = undefined;
+    const cluster = new Cluster([{ port: 7777 }], {
+      lazyConnect: true,
+      enableReadyCheck: false,
+      clusterRetryStrategy: () => null,
+      slotsRefreshInterval: 100,
+    });
+    cluster["getInfoFromNode"] = sinon.stub().yields();
+    const clock = sinon.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+    });
+    try {
+      await cluster.connect();
+      expect(cluster["slotsTimer"]).to.exist;
+      const refresh = sinon.spy(cluster, "refreshSlotsCache");
+      const ended = new Promise((resolve) => cluster.once("end", resolve));
+      cluster.nodes()[0].emit("end");
+      await ended;
+
+      clock.tick(300);
+      sinon.assert.notCalled(refresh);
+      expect(cluster["slotsTimer"]).to.equal(null);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("stops subscribers when the retry strategy gives up", async () => {
+    const cluster = new Cluster([], {
+      clusterRetryStrategy: () => null,
+      shardedSubscribers: true,
+    });
+    cluster["subscriber"].start();
+    const group = cluster["shardedSubscribers"];
+    const node = { host: "127.0.0.1", port: 7777 };
+    await group.reset([["127.0.0.1:7777"]], [{ options: node }]);
+    const subscriber = group["shardedSubscribers"].get("127.0.0.1:7777");
+
+    cluster.status = "close";
+    cluster["handleCloseEvent"]();
+
+    expect(subscriber.getInstance()).to.equal(null);
+    expect(cluster["subscriber"].isStarted()).to.equal(false);
+  });
+
   describe("#nodes()", () => {
     it("throws when role is invalid", () => {
       const cluster = new Cluster([{}]);
@@ -82,6 +129,7 @@ describe("cluster", () => {
       cluster = new Cluster([{ port: 7777 }], {
         lazyConnect: true,
         clusterRetryStrategy: () => null,
+        slotsRefreshInterval: 100,
       });
       cluster.disconnect();
       expect(cluster.status).to.equal("end");
@@ -99,18 +147,31 @@ describe("cluster", () => {
       await expectGetToReject();
     });
 
-    it("does not emit shutdown events again on disconnect()", async () => {
-      // Let the first disconnect's nextTick events fire.
-      await new Promise((resolve) => setImmediate(resolve));
-      const onShutdown = sinon.spy();
-      cluster.on("disconnecting", onShutdown);
-      cluster.on("close", onShutdown);
-      cluster.on("end", onShutdown);
+    for (const method of ["disconnect", "quit"] as const) {
+      it(`${method}() clears a slot refresh without repeating shutdown events`, async () => {
+        // Let the first disconnect's nextTick events fire.
+        await new Promise((resolve) => setImmediate(resolve));
+        const onShutdown = sinon.spy();
+        cluster.on("disconnecting", onShutdown);
+        cluster.on("close", onShutdown);
+        cluster.on("end", onShutdown);
 
-      cluster.disconnect();
-      await new Promise((resolve) => setImmediate(resolve));
-      sinon.assert.notCalled(onShutdown);
-    });
+        const clock = sinon.useFakeTimers();
+        try {
+          cluster["resetNodesRefreshInterval"]();
+          expect(cluster["slotsTimer"]).to.exist;
+          await cluster[method]();
+          expect(cluster["slotsTimer"]).to.equal(null);
+          expect(clock.countTimers()).to.equal(0);
+        } finally {
+          clock.restore();
+        }
+        expect(cluster.status).to.equal("end");
+        await expectGetToReject();
+        await new Promise((resolve) => setImmediate(resolve));
+        sinon.assert.notCalled(onShutdown);
+      });
+    }
 
     it("rejects commands after disconnect(true)", async () => {
       cluster.disconnect(true);

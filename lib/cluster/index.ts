@@ -447,6 +447,7 @@ class Cluster<
    * Disconnect from every node in the cluster.
    */
   disconnect(reconnect = false) {
+    this.clearNodesRefreshInterval();
     const status = this.status;
     if (status === "end") {
       return;
@@ -461,7 +462,6 @@ class Cluster<
       this.reconnectTimeout = null;
       debug("Canceled reconnecting attempts");
     }
-    this.clearNodesRefreshInterval();
 
     this.subscriber.stop();
 
@@ -482,6 +482,7 @@ class Cluster<
    * Quit the cluster gracefully.
    */
   quit(callback?: Callback<"OK">): Promise<"OK"> {
+    this.clearNodesRefreshInterval();
     const status = this.status;
     if (status === "end") {
       return asCallback(Promise.resolve<"OK">("OK"), callback);
@@ -494,7 +495,6 @@ class Cluster<
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
     }
-    this.clearNodesRefreshInterval();
 
     this.subscriber.stop();
 
@@ -1194,7 +1194,10 @@ class Cluster<
         });
       }, retryDelay);
     } else {
+      this.clearNodesRefreshInterval();
+      this.subscriber.stop();
       if (this.options.shardedSubscribers) {
+        this.shardedSubscribers.stop();
         this.subscriberGroupEmitter?.removeAllListeners();
       }
 
