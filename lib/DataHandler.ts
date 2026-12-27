@@ -564,9 +564,10 @@ function getParserTypeMapping(parserOptions: ParserOptions): TypeMapping {
       : legacyTypeMapping;
 
   // `stringNumbers` means "all numerics as strings", so it wins over the
-  // preset for DOUBLE as well.
+  // preset for DOUBLE as well. DOUBLE decodes to Buffer, like blob strings, so
+  // `replyEncoding` still keeps Buffer variants as Buffers.
   return parserOptions.stringNumbers
-    ? { ...base, [RESP_TYPES.NUMBER]: String, [RESP_TYPES.DOUBLE]: String }
+    ? { ...base, [RESP_TYPES.NUMBER]: String, [RESP_TYPES.DOUBLE]: Buffer }
     : base;
 }
 
