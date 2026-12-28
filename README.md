@@ -1119,11 +1119,11 @@ Only recognized Redis error codes appear in
 For Redis error replies, `db.namespace` reflects the database selected when
 the command was queued. If you issue `SELECT` before `commandTimeout` expires,
 the timeout may be attributed to the new database. A socket failure can reject
-multiple commands, each of which counts separately. A rejected standalone
-`EXEC` counts once. Errors returned as values inside an `EXEC` result do
-not count as rejected commands. A timeout during a delayed Cluster retry can
-still carry the preceding node's attributes. An HIMPORT failure before
-readiness can be counted twice.
+multiple commands, each of which counts separately. A rejected `multi().exec()`
+counts once on standalone and Cluster clients. Errors returned as values
+inside a successful `EXEC` do not count as rejected commands. A timeout during
+a delayed Cluster retry can still carry the preceding node's attributes.
+An HIMPORT failure before readiness can be counted twice.
 
 Built-in attributes exclude keys, command arguments, credentials and raw error
 messages. Keep secrets and unbounded values out of custom attributes.

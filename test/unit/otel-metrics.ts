@@ -586,30 +586,58 @@ describe("OpenTelemetry default metrics", () => {
     });
   });
 
-  it("counts EXECABORT once for multiple transaction queueing errors", async () => {
+  for (const topology of ["standalone", "Cluster"]) {
+    it(`counts EXECABORT once for multiple queueing errors (${topology})`, async () => {
+      const add = enableErrors();
+      const handler: MockServerHandler = ([cmd]) => {
+        if (cmd === "set") return new Error("ERR wrong number of arguments");
+        if (cmd === "exec")
+          return new Error(
+            "EXECABORT Transaction discarded because of previous errors."
+          );
+      };
+      const cluster = topology === "Cluster";
+      if (!cluster) new MockServer(30132, handler);
+      const client = cluster
+        ? createCluster(mockSingleNode(handler))
+        : createRedis({ port: 30132, db: 3 });
+      const transaction = client.multi([
+        ["set", "{key}a"],
+        ["set", "{key}b"],
+      ]);
+      await assert.rejects(transaction.exec(), /EXECABORT/);
+      sinon.assert.calledOnce(add);
+      const labels = add.firstCall.args[1];
+      expect(labels).to.include({
+        "db.namespace": cluster ? "0" : "3",
+        "db.response.status_code": "EXECABORT",
+        "redis.client.errors.category": "server",
+        "redis.client.errors.internal": false,
+      });
+      expect(labels).not.to.have.property(retryAttempts);
+    });
+  }
+
+  it("reports the Cluster retry and its exhaustion without a second EXECABORT", async () => {
     const add = enableErrors();
-    new MockServer(30132, ([cmd]) => {
-      if (cmd === "set") return new Error("ERR wrong number of arguments");
+    const port = mockSingleNode(([cmd]) => {
+      if (cmd === "get") return new Error("TRYAGAIN unavailable");
       if (cmd === "exec")
         return new Error(
           "EXECABORT Transaction discarded because of previous errors."
         );
     });
-    const redis = createRedis({ port: 30132, db: 3 });
-    const transaction = redis.multi([
-      ["set", "a"],
-      ["set", "b"],
-    ]);
-    await assert.rejects(transaction.exec(), /EXECABORT/);
-    sinon.assert.calledOnce(add);
-    const labels = add.firstCall.args[1];
-    expect(labels).to.include({
-      "db.namespace": "3",
-      "db.response.status_code": "EXECABORT",
-      "redis.client.errors.category": "server",
-      "redis.client.errors.internal": false,
+    const cluster = createCluster(port, {
+      maxRedirections: 1,
+      retryDelayOnTryAgain: 1,
     });
-    expect(labels).not.to.have.property(retryAttempts);
+    await assert.rejects(cluster.multi().get("key").exec(), /EXECABORT/);
+    expect(
+      add.args.map(([, a]) => [a[statusCode], a[internal], a[retryAttempts]])
+    ).to.eql([
+      ["TRYAGAIN", true, 1],
+      ["TRYAGAIN", false, 2],
+    ]);
   });
 
   it("counts WatchError once when a handoff invalidates a watched transaction", async () => {

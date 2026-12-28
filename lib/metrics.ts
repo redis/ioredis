@@ -49,7 +49,7 @@ export interface MetricConfig extends ClientMetricConfig {
    * including a replacement connection, and excludes the rest of the handoff.
    * `resiliency` counts maintenance notifications and error events, including
    * handled retries such as `NOSCRIPT` during script fallback. A rejected
-   * standalone `EXEC` counts once. Errors inside its result array do not count.
+   * `EXEC` counts once. Errors inside its result array do not count.
    * Repeated groups count once. An empty list disables metrics.
    */
   enabledMetricGroups?: readonly MetricGroup[];

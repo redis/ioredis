@@ -39,6 +39,9 @@ function isRedirectionError(err: Error): boolean {
   return code === "MOVED" || code === "ASK" || code === "TRYAGAIN";
 }
 
+// Only redis.multi() unwraps EXEC and rejects the whole transaction.
+export const kTransaction = Symbol("transaction");
+
 // The pipeline decrements its transaction depth before enqueueing EXEC.
 function isTransactionCommand(command: Command): boolean {
   return command.inTransaction || command.name === "exec";
@@ -149,6 +152,7 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
     }
 
     let retriable = true;
+    let exhausted = false;
     if (this.isCluster) {
       let commonError: Error;
       let failedCommand: Command;
@@ -252,6 +256,7 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           clusterDown: exec,
           connectionClosed: exec,
           maxRedirections: () => {
+            exhausted = true;
             matched = false;
           },
           defaults: () => {
@@ -273,7 +278,10 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       const error = this._result[i]?.[0];
       if (error && errorChannel.hasSubscribers) {
         const command = this._queue[i + ignoredCount];
-        if (!isTransactionCommand(command)) {
+        if (this[kTransaction] && command.name === "exec") {
+          // On exhaustion the router already reported the original failure.
+          if (!exhausted) reportCommandError(command, error);
+        } else if (!isTransactionCommand(command)) {
           // Only batches ineligible for replay bypass the Cluster router.
           const clusterAttempt = this.isCluster && !retriable ? 0 : undefined;
           reportCommandError(command, error, false, clusterAttempt);
