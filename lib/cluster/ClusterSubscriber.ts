@@ -1,10 +1,13 @@
 import { EventEmitter } from "events";
 import ConnectionPool from "./ConnectionPool";
-import { getConnectionName, getNodeKey, NodeRole } from "./util";
+import { getConnectionName, getNodeKey, NodeRole, RedisOptions } from "./util";
 import { sample, noop, Debug } from "../utils";
 import Redis from "../Redis";
 
 const debug = Debug("cluster:subscriber");
+
+// How long to wait before trying the nodes again once all of them failed
+const RETRY_DELAY_MS = 100;
 
 export default class ClusterSubscriber {
   private started = false;
@@ -12,6 +15,11 @@ export default class ClusterSubscriber {
   //There is only one connection for the entire pool
   private subscriber: any = null;
   private lastActiveSubscriber: any;
+
+  // Nodes whose subscriber connection ended right after it was selected
+  private failedNodes: Set<string> = new Set();
+  private retryTimer: NodeJS.Timeout | null = null;
+  private selectedAt = 0;
 
   //The slot range for which this subscriber is responsible
   private slotRange: number[] = []
@@ -84,7 +92,11 @@ export default class ClusterSubscriber {
 
   stop(): void {
     this.started = false;
+    this.failedNodes.clear();
+    this.clearRetryTimer();
     if (this.subscriber) {
+      // It can still end much later, when another subscriber is in use.
+      this.subscriber.off("end", this.onSubscriberEnd);
       this.subscriber.disconnect();
       this.subscriber = null;
     }
@@ -111,11 +123,46 @@ export default class ClusterSubscriber {
     // If the subscriber closes whilst it's still the active connection,
     // we might as well try to connecting to a new node if possible to
     // minimise the number of missed publishes.
-    debug("subscriber has disconnected, selecting a new one...");
-    this.selectSubscriber();
+    const isNewFailure = Date.now() - this.selectedAt >= RETRY_DELAY_MS;
+    if (isNewFailure) {
+      this.failedNodes.clear();
+    }
+    this.failedNodes.add(getNodeKey(this.subscriber.options));
+    if (isNewFailure || this.getUntriedNodes().length) {
+      debug("subscriber has disconnected, selecting a new one...");
+      this.selectSubscriber();
+      return;
+    }
+
+    // Without a pause this would be a busy loop while no node accepts
+    // connections, because each attempt ends right away.
+    debug("all nodes failed, selecting a subscriber in %dms", RETRY_DELAY_MS);
+    this.failedNodes.clear();
+    this.clearRetryTimer();
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.selectSubscriber();
+    }, RETRY_DELAY_MS);
   };
 
+  private getUntriedNodes(): Redis[] {
+    return this.connectionPool
+      .getNodes(this.subscriberNodeRole)
+      .filter(
+        ({ options }) =>
+          !this.failedNodes.has(getNodeKey(options as RedisOptions))
+      );
+  }
+
+  private clearRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
   private selectSubscriber() {
+    this.clearRetryTimer();
     const lastActiveSubscriber = this.lastActiveSubscriber;
 
     // Disconnect the previous subscriber even if there
@@ -130,8 +177,11 @@ export default class ClusterSubscriber {
       this.subscriber.disconnect();
     }
 
+    const untriedNodes = this.getUntriedNodes();
     const sampleNode = sample(
-      this.connectionPool.getNodes(this.subscriberNodeRole)
+      untriedNodes.length
+        ? untriedNodes
+        : this.connectionPool.getNodes(this.subscriberNodeRole)
     );
     if (!sampleNode) {
       debug(
@@ -141,6 +191,7 @@ export default class ClusterSubscriber {
       return;
     }
 
+    this.selectedAt = Date.now();
     const { options } = sampleNode;
     debug("selected a subscriber %s:%s", options.host, options.port);
 

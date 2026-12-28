@@ -22,7 +22,9 @@ export default abstract class AbstractConnector {
   disconnect(): void {
     this.connecting = false;
 
-    if (this.stream) {
+    // A destroyed stream has nothing left to end. Its "close" may already have
+    // been emitted, so the listener and the timer below would keep it alive.
+    if (this.stream && !this.stream.destroyed) {
       const stream = this.stream; // Make sure callbacks refer to the same instance
 
       const timeout = setTimeout(() => {

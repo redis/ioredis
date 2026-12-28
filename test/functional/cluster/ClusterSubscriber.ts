@@ -1,5 +1,6 @@
 import ConnectionPool from "../../../lib/cluster/ConnectionPool";
 import ClusterSubscriber from "../../../lib/cluster/ClusterSubscriber";
+import Redis from "../../../lib/Redis";
 import { EventEmitter } from "events";
 import MockServer from "../../helpers/mock_server";
 import { expect } from "chai";
@@ -92,6 +93,166 @@ describe("ClusterSubscriber", () => {
     } finally {
       subscriber.stop();
       pool.reset([]);
+    }
+  });
+
+  it("waits between attempts while no node accepts connections", async () => {
+    const server = new MockServer(30001, (argv) => {
+      if (argv[0] === "subscribe") {
+        return ["subscribe", argv[1], 1];
+      }
+    });
+    // Never connected, so the outage does not remove it from the pool.
+    const pool = new ConnectionPool({});
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      subscriber.start();
+      const first = subscriber.getInstance();
+      await first.subscribe("news");
+
+      const connect = sinon.spy(Redis.prototype, "connect");
+      await server.disconnectPromise();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      connect.restore();
+
+      expect(connect.callCount).to.be.within(2, 6);
+      // Every attempt disconnects the last working subscriber again.
+      expect(first.stream.listenerCount("close")).to.be.at.most(1);
+
+      const replacement = new MockServer(30001, server.handler);
+      await new Promise<void>((resolve) =>
+        replacement.once("connect", resolve)
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const current = subscriber.getInstance();
+      expect(current.status).to.equal("ready");
+      expect(current.condition.subscriber.channels("subscribe")).to.eql([
+        "news",
+      ]);
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+    }
+  });
+
+  it("tries every node without waiting before it waits", async () => {
+    const handler = (argv) =>
+      argv[0] === "subscribe" ? ["subscribe", argv[1], 1] : undefined;
+
+    // The next node is random, so do it a few times.
+    for (let i = 0; i < 8; i++) {
+      const ports = [30001, 30002, 30003];
+      const servers = ports.map((port) => new MockServer(port, handler));
+      const pool = new ConnectionPool({});
+      const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+      try {
+        for (const port of ports) {
+          pool.findOrCreate({ host: "127.0.0.1", port });
+        }
+        subscriber.start();
+        await subscriber.getInstance().subscribe("news");
+
+        // Only one node is left, and it is not the one in use.
+        const used = ports.indexOf(subscriber.getInstance().options.port);
+        servers[(used + 1) % 3].disconnect();
+        servers[used].disconnect();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        expect(subscriber.getInstance().status).to.equal("ready");
+      } finally {
+        subscriber.stop();
+        pool.reset([]);
+        await Promise.all(servers.map((server) => server.disconnectPromise()));
+      }
+    }
+  });
+
+  it("does not select a new subscriber after stop() during the wait", async () => {
+    const server = new MockServer(30001, (argv) => {
+      if (argv[0] === "subscribe") {
+        return ["subscribe", argv[1], 1];
+      }
+    });
+    const pool = new ConnectionPool({});
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+    subscriber.start();
+    await subscriber.getInstance().subscribe("news");
+    await server.disconnectPromise();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    subscriber.stop();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(subscriber.getInstance()).to.equal(null);
+    pool.reset([]);
+  });
+
+  it("reconnects without waiting after a connection that worked", async () => {
+    const server = new MockServer(30001, (argv) => {
+      if (argv[0] === "subscribe") {
+        return ["subscribe", argv[1], 1];
+      }
+    });
+    const pool = new ConnectionPool({});
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      subscriber.start();
+      await subscriber.getInstance().subscribe("news");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const start = Date.now();
+      const reconnected = new Promise<void>((resolve) =>
+        server.once("connect", () => resolve())
+      );
+      server.getAllClients().forEach((client) => client.destroy());
+      await reconnected;
+      expect(Date.now() - start).to.be.below(80);
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+      await server.disconnectPromise();
+    }
+  });
+
+  it("ignores a previous subscriber that ends after stop()", async () => {
+    let subscribes = 0;
+    const server = new MockServer(30001, (argv, _socket, flags) => {
+      if (argv[0] === "subscribe") {
+        // The second subscriber never finishes subscribing again.
+        flags.hang = ++subscribes === 2;
+        return ["subscribe", argv[1], 1];
+      }
+    });
+    const pool = new ConnectionPool({});
+    const subscriber = new ClusterSubscriber(pool, new EventEmitter());
+
+    try {
+      pool.findOrCreate({ host: "127.0.0.1", port: 30001 });
+      subscriber.start();
+      await subscriber.getInstance().subscribe("news");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      server.getAllClients().forEach((client) => client.destroy());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(subscribes).to.equal(2);
+
+      const previous = subscriber.getInstance();
+      const ended = new Promise((resolve) => previous.once("end", resolve));
+      subscriber.stop();
+      subscriber.start();
+      const current = subscriber.getInstance();
+      await ended;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(subscriber.getInstance()).to.equal(current);
+    } finally {
+      subscriber.stop();
+      pool.reset([]);
+      await server.disconnectPromise();
     }
   });
 
