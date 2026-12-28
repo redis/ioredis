@@ -15,6 +15,25 @@ describe("replyMapping", function () {
     );
   });
 
+  it("keeps Buffer variants as Buffers with stringNumbers", async () => {
+    for (const protocol of [2, 3] as const) {
+      const redis = new Redis({ protocol, stringNumbers: true });
+
+      try {
+        await redis.zadd("reply_mapping_zset", 1.5, "member");
+
+        expect(
+          await redis.zscoreBuffer("reply_mapping_zset", "member"),
+        ).to.eql(Buffer.from("1.5"));
+        expect(await redis.zscore("reply_mapping_zset", "member")).to.equal(
+          "1.5",
+        );
+      } finally {
+        redis.disconnect();
+      }
+    }
+  });
+
   describe("resp3", function () {
     let redis: Redis;
 
