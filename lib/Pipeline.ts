@@ -10,6 +10,7 @@ import { constants } from "buffer";
 import { noop } from "./utils";
 import { getNodeKey } from "./cluster/util";
 import Commander from "./utils/Commander";
+import { kExec } from "./autoPipelining";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
 
 /*
@@ -121,7 +122,12 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
   }
 
   fillResult(value: unknown[], position: number) {
-    if (this._queue[position].name === "exec" && Array.isArray(value[1])) {
+    // An auto pipeline may hold an EXEC whose transaction started outside it.
+    if (
+      !this[kExec] &&
+      this._queue[position].name === "exec" &&
+      Array.isArray(value[1])
+    ) {
       const execLength = value[1].length;
       for (let i = 0; i < execLength; i++) {
         if (value[1][i] instanceof Error) {
