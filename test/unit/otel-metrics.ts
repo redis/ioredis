@@ -82,7 +82,7 @@ describe("OpenTelemetry default metrics", () => {
     return { collect, record, histogram, errors };
   }
 
-  it("observes equal labels separately and honors custom attribute precedence", async () => {
+  it("counts connections by final attributes regardless of key order", async () => {
     const { collect, histogram, errors } = enableMetrics({
       bucketsConnectionCreateTime: [0.01, 1],
       customAttributes: {
@@ -100,22 +100,56 @@ describe("OpenTelemetry default metrics", () => {
     });
     const a = createRedis({
       port: 30131,
-      metrics: { customAttributes: { "error.type": "client" } },
+      metrics: {
+        customAttributes: { "error.type": "client", shard: 1, active: true },
+      },
     });
-    const b = track(a.duplicate());
+    const b = createRedis({
+      port: 30131,
+      metrics: {
+        customAttributes: { active: true, shard: 1, "error.type": "client" },
+      },
+    });
     await Promise.all([once(a, "ready"), once(b, "ready")]);
     a.defineCommand("slots", { lua: "return 1" });
     const points = collect();
-    expect(points.map(([value]) => value)).to.eql([1, 1]);
-    expect(points[0]).to.eql(points[1]);
+    expect(points.map(([value]) => value)).to.eql([2]);
     expect(points[0][1]).to.include({
       [poolName]: "shared",
       "db.namespace": "global",
       "error.type": "client",
+      shard: 1,
+      active: true,
     });
     await assert.rejects(a.get("key"), /WRONGTYPE/);
     sinon.assert.calledOnce(errors);
     expect(errors.firstCall.args[1]).to.include(points[0][1]);
+    b.disconnect();
+    await once(b, "end");
+    expect(collect()).to.eql([[1, points[0][1]]]);
+    a.disconnect();
+    await once(a, "end");
+    expect(collect()).to.be.empty;
+  });
+
+  it("distinguishes attribute types and numeric values within one pool", async () => {
+    const { collect } = enableMetrics({
+      customAttributes: { [poolName]: "shared" },
+    });
+    new MockServer(30131);
+    const values = [1, "1", true, "true", Infinity, -Infinity];
+    await Promise.all(
+      values.map((value) => {
+        const client = createRedis({
+          port: 30131,
+          metrics: { customAttributes: { value } },
+        });
+        return once(client, "ready");
+      })
+    );
+    expect(
+      collect().map(([count, labels]) => [count, labels.value])
+    ).to.have.deep.members(values.map((value) => [1, value]));
   });
 
   it("isolates events on shared diagnostic channels in separate copies of ioredis", async () => {

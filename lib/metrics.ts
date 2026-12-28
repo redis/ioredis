@@ -85,6 +85,17 @@ const defaults = {
   "redis.client.library": `ioredis:${PACKAGE_VERSION}`,
 };
 
+function attributeKey(attributes: OTelAttributes): string {
+  const parts: string[] = [];
+  for (const name of Object.keys(attributes).sort()) {
+    const value = attributes[name];
+    // JSON alone maps all non-finite numbers to null. Keep the type as well
+    // so a number or boolean never matches its string representation.
+    parts.push(name, typeof value, String(value));
+  }
+  return JSON.stringify(parts);
+}
+
 /** @internal */
 export default class OTelMetrics {
   static create(
@@ -145,7 +156,7 @@ export default class OTelMetrics {
 
     try {
       if (groups.has("connection-basic")) {
-        const count = meter.createObservableGauge(
+        const connectionCount = meter.createObservableGauge(
           "redis.client.connection.count",
           {
             unit: "{connection}",
@@ -203,12 +214,28 @@ export default class OTelMetrics {
           handoff.add(1, this.labels(client))
         );
         const observe = (result: ObservableResult) => {
-          registry.forEachConnected((connection) =>
-            result.observe(1, this.labels(connection))
-          );
+          // A gauge can overwrite repeated observations for the same attributes.
+          const counts = new Map<
+            string,
+            { attributes: OTelAttributes; count: number }
+          >();
+          registry.forEachConnected((connection) => {
+            const attributes = this.labels(connection);
+            const key = attributeKey(attributes);
+            const group = counts.get(key);
+            if (group) group.count++;
+            else counts.set(key, { attributes, count: 1 });
+          });
+          for (const { attributes, count } of counts.values()) {
+            try {
+              result.observe(count, attributes);
+            } catch {
+              // A failed observation must not suppress the remaining groups.
+            }
+          }
         };
-        cleanup.push(() => count.removeCallback(observe));
-        count.addCallback(observe);
+        cleanup.push(() => connectionCount.removeCallback(observe));
+        connectionCount.addCallback(observe);
       }
 
       if (groups.has("resiliency")) {

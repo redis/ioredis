@@ -41,9 +41,9 @@ export class OpenTelemetry {
    * (minimum 1.3.0).
    *
    * Registers the selected instruments and listeners on one meter. The
-   * connection gauge observes each ready client separately, including live
-   * MONITOR connections. Closed clients stop reporting, although cumulative
-   * readers may retain previous values.
+   * connection gauge counts ready physical connections, including live MONITOR
+   * connections, by their final attributes. Closed connections stop contributing
+   * to the count, although cumulative readers may retain previous values.
    * The application owns SDK startup, export, flush and shutdown.
    *
    * Disabled settings and a no-op meter both count as successful initialization.

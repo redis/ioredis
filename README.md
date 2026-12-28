@@ -1078,7 +1078,7 @@ Existing connections are not enumerated at initialization.
 
 | Group | Instrument | Type | Unit | Measurement |
 | --- | --- | --- | --- | --- |
-| `connection-basic` | `redis.client.connection.count` | ObservableGauge | `{connection}` | One observation of 1 per ready physical client at collection time |
+| `connection-basic` | `redis.client.connection.count` | ObservableGauge | `{connection}` | Ready physical connections per distinct set of attributes |
 | `connection-basic` | `db.client.connection.create_time` | Histogram | `s` | Successful attempts through handshake and ready checks |
 | `connection-basic` | `redis.client.connection.relaxed_timeout` | UpDownCounter | `{relaxation}` | +1 on entering maintenance timeout relaxation, −1 on restoration or disconnect |
 | `connection-basic` | `redis.client.connection.handoff` | Counter | `{handoff}` | Successful adoptions of a replacement connection |
@@ -1091,10 +1091,12 @@ a random suffix. It stays stable across `SELECT` and handoffs. The live
 and Sentinel connections include `redis.client.parent.id`. A Cluster error
 before node selection carries no physical endpoint or pool.
 
-Closing a connection stops its observations. A cumulative SDK may continue to
-export an earlier value for a closed client or a previous set of attributes.
-Overriding the pool name can also cause distinct clients to share a time series.
-Account for these behaviors when displaying live connections.
+At each collection, the connection gauge reports one count for each distinct
+set of attributes after applying overrides. For example, two ready connections
+with the same custom pool name and identical remaining attributes report 2.
+Closing one reduces the next count to 1. When the last connection closes,
+ioredis stops reporting that set of attributes without emitting a zero.
+A cumulative SDK may continue to export the previous value.
 
 Connection creation time covers a physical connection attempt through readiness.
 During a handoff, the replacement connection can contribute its own creation
