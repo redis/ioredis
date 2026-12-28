@@ -728,8 +728,7 @@ export default class Command implements Respondable {
         if (
           !this.isSettled &&
           errorChannel.hasSubscribers &&
-          this.pipelineIndex === undefined &&
-          !this.inTransaction
+          this.pipelineIndex === undefined
         ) {
           reportCommandError(this, err);
         }

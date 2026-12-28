@@ -224,7 +224,14 @@ export default class OTelMetrics {
             description: "Number of maintenance notifications received",
           }
         );
-        subscribe(errorChannel, (event, client) =>
+        subscribe(errorChannel, (event, client) => {
+          // Best-effort setup and redirects outside Cluster are diagnostic only.
+          if (
+            event.source === "setup" ||
+            (event.source !== "cluster" &&
+              (event.statusCode === "MOVED" || event.statusCode === "ASK"))
+          )
+            return;
           errors.add(
             1,
             this.labels(
@@ -243,8 +250,8 @@ export default class OTelMetrics {
               },
               event.db
             )
-          )
-        );
+          );
+        });
         subscribe(maintenanceChannel, (event, client) =>
           notifications.add(
             1,

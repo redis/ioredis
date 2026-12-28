@@ -1,3 +1,5 @@
+import type { clusterRetry } from "../cluster/util";
+import type Command from "../Command";
 import type { DiagnosticClient } from "../ClientRegistry";
 import { getClientRegistry } from "../opentelemetry";
 import { AbortError, ReplyError } from "redis-errors";
@@ -25,14 +27,19 @@ type OwnedCommand = Respondable & {
 export function rejectCommand(item: CommandItem, error: Error) {
   const command: OwnedCommand = item.command;
   // SELECT may have advanced the live database before this reply arrived.
-  if (errorChannel.hasSubscribers) command[failureDb] = item.select;
+  if (errorChannel.hasSubscribers && command[owner]) {
+    command[failureDb] = item.select;
+  }
   command.reject(error);
 }
 
 export function setCommandOwner(
-  command: OwnedCommand,
+  command: Command & OwnedCommand,
   client: DiagnosticClient & { [diagnosticRef]?: WeakRef<DiagnosticClient> }
 ) {
+  // EXEC owns the transaction outcome. Its queued members and synthetic
+  // ASKING commands never surface as independent failures.
+  if (command.inTransaction || command.ignore) return;
   client[diagnosticRef] ??= new WeakRef(client);
   command[owner] = client[diagnosticRef];
 }
@@ -151,21 +158,17 @@ function classify(error: Error): ErrorInfo {
   return { errorType: "Error", category: "other" };
 }
 
+type FailureContext = Partial<
+  Pick<DiagnosticEvents["ioredis:error"], "source" | "internal" | "retryCount">
+>;
+
 export function reportError(
   client: DiagnosticClient,
   error: Error,
-  internal = false,
-  db?: number,
-  clusterAttempt?: number
+  context?: FailureContext,
+  db?: number
 ) {
   if (!errorChannel.hasSubscribers) return;
-  const info = classify(error);
-  // Only Cluster reports redirects. A terminal pipeline result can have zero retries.
-  if (
-    clusterAttempt === undefined &&
-    (info.statusCode === "MOVED" || info.statusCode === "ASK")
-  )
-    return;
   // A queue flush or a later command can fail after end. Only the outermost
   // synchronous publication owns the temporary registration.
   const registry = getClientRegistry();
@@ -173,21 +176,51 @@ export function reportError(
   try {
     errorChannel.publish({
       clientId: clientId(client),
-      internal,
-      retryCount: clusterAttempt ?? 0,
+      internal: context?.internal ?? false,
+      retryCount: context?.retryCount ?? 0,
+      ...(context?.source && { source: context.source }),
       ...(db !== undefined && { db }),
-      ...info,
+      ...classify(error),
     });
   } finally {
     if (registered && client.status === "end") registry.unregister(client);
   }
 }
 
+// The router wraps even a first, ordinary error when the limit is zero.
+// Only an eligible retry or exhaustion of an existing sequence has an attempt.
+export function clusterFailure(
+  { action, remaining }: ReturnType<typeof clusterRetry>,
+  limit: number
+): FailureContext {
+  const attempt = limit - remaining + 1;
+  return {
+    source: "cluster",
+    internal: !!action && remaining > 0,
+    retryCount: action || (remaining <= 0 && attempt > 1) ? attempt : 0,
+  };
+}
+
+export function reportPipelineError(
+  command: Command,
+  error: Error,
+  transaction: boolean,
+  context?: FailureContext,
+  cause?: Error
+) {
+  if (command.name === "exec") {
+    // A retry is caused by the queueing error, even when EXEC says EXECABORT.
+    // Otherwise only multi().exec() rejects. Embedded EXEC replies are values.
+    if (context?.retryCount && cause) error = cause;
+    else if (!transaction) return;
+  }
+  reportCommandError(command, error, context);
+}
+
 export function reportCommandError(
   command: OwnedCommand,
   error: Error,
-  internal = false,
-  clusterAttempt?: number
+  context?: FailureContext
 ) {
   const client = command[owner]?.deref();
   if (!client) return;
@@ -206,11 +239,14 @@ export function reportCommandError(
       maintNotifications,
     } = client.options;
     if (subcommand === "setname" && connectionName && arg === connectionName)
-      return;
+      context = { source: "setup" };
     if (subcommand === "SETINFO" && !disableClientInfo) {
-      if (arg === "LIB-VER" && value === PACKAGE_VERSION) return;
       const name = clientInfoTag ? `ioredis(${clientInfoTag})` : "ioredis";
-      if (arg === "LIB-NAME" && value === name) return;
+      if (
+        (arg === "LIB-VER" && value === PACKAGE_VERSION) ||
+        (arg === "LIB-NAME" && value === name)
+      )
+        context = { source: "setup" };
     }
     if (
       subcommand === "MAINT_NOTIFICATIONS" &&
@@ -219,13 +255,15 @@ export function reportCommandError(
       client.condition.protocol === 3 &&
       maintNotifications !== "disabled"
     ) {
-      if (maintNotifications !== "enabled") return;
-      internal = true;
+      context =
+        maintNotifications === "enabled"
+          ? { internal: true }
+          : { source: "setup" };
     }
   }
   // A settled command can still reach the cluster wrapper or pipeline result.
-  if (!internal) command[owner] = undefined;
+  if (!context?.internal) command[owner] = undefined;
   const db = command[failureDb];
-  command[failureDb] = undefined;
-  reportError(client, error, internal, db, clusterAttempt);
+  if (db !== undefined) command[failureDb] = undefined;
+  reportError(client, error, context, db);
 }

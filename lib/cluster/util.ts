@@ -1,3 +1,4 @@
+import type Cluster from "./index";
 import type Redis from "../Redis";
 import {
   CONNECTION_CLOSED_ERROR_MSG,
@@ -25,6 +26,42 @@ export interface SrvRecordsGroup {
 
 export interface GroupedSrvRecords {
   [key: number]: SrvRecordsGroup;
+}
+
+// Both single commands and batches use the same decision. A pipeline also
+// needs the action before rebuilding its queue to insert ASKING.
+export function clusterRetry(
+  cluster: Pick<Cluster, "options" | "status">,
+  error: Error,
+  ttl: { value?: number }
+) {
+  const { options } = cluster;
+  const remaining =
+    ttl.value === undefined ? options.maxRedirections : ttl.value - 1;
+  const [code, slot, target] = error.message.split(" ");
+  let action:
+    | "MOVED"
+    | "ASK"
+    | "TRYAGAIN"
+    | "CLUSTERDOWN"
+    | "failover"
+    | undefined;
+  if (code === "MOVED") {
+    // Only valid cluster slots may be used to index the routing table.
+    const index = Number(slot);
+    if (Number.isInteger(index) && index >= 0 && index < 16384) action = code;
+  } else if (code === "ASK" || code === "TRYAGAIN") {
+    action = code;
+  } else if (code === "CLUSTERDOWN" && options.retryDelayOnClusterDown > 0) {
+    action = code;
+  } else if (
+    error.message === CONNECTION_CLOSED_ERROR_MSG &&
+    options.retryDelayOnFailover > 0 &&
+    cluster.status === "ready"
+  ) {
+    action = "failover";
+  }
+  return { action, slot, target, remaining };
 }
 
 export function waitForRedisReady(redis: Redis): Promise<void> {

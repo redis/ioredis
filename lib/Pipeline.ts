@@ -8,9 +8,9 @@ import Command from "./Command";
 import { Callback, PipelineWriteableStream } from "./types";
 import { constants } from "buffer";
 import { noop } from "./utils";
-import { getNodeKey } from "./cluster/util";
+import { clusterRetry, getNodeKey } from "./cluster/util";
 import { errorChannel } from "./utils/diagnostics";
-import { reportCommandError } from "./utils/commandErrors";
+import { clusterFailure, reportPipelineError } from "./utils/commandErrors";
 import Commander from "./utils/Commander";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
 
@@ -151,14 +151,13 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       return;
     }
 
-    let retriable = true;
-    let exhausted = false;
+    const queue = this._queue;
     if (this.isCluster) {
+      let retriable = true;
       let commonError: Error;
-      let failedCommand: Command;
       for (let i = 0; i < this._result.length; ++i) {
         const error = this._result[i][0];
-        const command = this._queue[i];
+        const command = queue[i];
         if (error) {
           if (
             command.name === "exec" &&
@@ -169,7 +168,6 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           }
           if (!commonError) {
             commonError = error;
-            failedCommand = command;
           } else if (
             commonError.name !== error.name ||
             commonError.message !== error.message
@@ -184,13 +182,26 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       }
       if (commonError && retriable) {
         const _this = this;
-        const errv = commonError.message.split(" ");
-        const queue = this._queue;
+        const cluster = this.redis as Cluster;
+        this.leftRedirections ??= {};
+        const retry = clusterRetry(cluster, commonError, this.leftRedirections);
+        const failure = errorChannel.hasSubscribers
+          ? clusterFailure(retry, cluster.options.maxRedirections)
+          : undefined;
         let inTransaction = false;
         this._queue = [];
         for (let i = 0; i < queue.length; ++i) {
+          if (failure && this._result[i][0]) {
+            reportPipelineError(
+              queue[i],
+              this._result[i][0],
+              this[kTransaction],
+              failure,
+              commonError
+            );
+          }
           if (
-            errv[0] === "ASK" &&
+            retry.action === "ASK" &&
             !inTransaction &&
             queue[i].name !== "asking" &&
             (!queue[i - 1] || queue[i - 1].name !== "asking")
@@ -205,30 +216,11 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
         }
 
         let matched = true;
-        if (typeof this.leftRedirections === "undefined") {
-          this.leftRedirections = {};
-        }
         const exec = function () {
           _this.exec();
         };
-        const cluster = this.redis as Cluster;
         cluster.handleError(commonError, this.leftRedirections, {
-          reportError: errorChannel.hasSubscribers
-            ? (internal: boolean, attempt: number) => {
-                for (let i = 0; i < queue.length; ++i) {
-                  const error = this._result[i][0];
-                  const command = queue[i];
-                  // Count a retried transaction once and independent failures separately.
-                  if (
-                    error &&
-                    (command === failedCommand ||
-                      !isTransactionCommand(command))
-                  ) {
-                    reportCommandError(command, error, internal, attempt);
-                  }
-                }
-              }
-            : undefined,
+          retry,
           moved: function (slot: number, key: string) {
             const mapped = cluster["natMapper"](key);
             const mappedKey = getNodeKey(mapped);
@@ -256,7 +248,6 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           clusterDown: exec,
           connectionClosed: exec,
           maxRedirections: () => {
-            exhausted = true;
             matched = false;
           },
           defaults: () => {
@@ -269,23 +260,22 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       }
     }
 
+    // Rebuilt batches were observed with their original result indexes.
+    const observe = errorChannel.hasSubscribers && this._queue === queue;
     let ignoredCount = 0;
     for (let i = 0; i < this._queue.length - ignoredCount; ++i) {
       if (this._queue[i + ignoredCount].ignore) {
         ignoredCount += 1;
       }
       this._result[i] = this._result[i + ignoredCount];
-      const error = this._result[i]?.[0];
-      if (error && errorChannel.hasSubscribers) {
+      if (observe && this._result[i]?.[0]) {
         const command = this._queue[i + ignoredCount];
-        if (this[kTransaction] && command.name === "exec") {
-          // On exhaustion the router already reported the original failure.
-          if (!exhausted) reportCommandError(command, error);
-        } else if (!isTransactionCommand(command)) {
-          // Only batches ineligible for replay bypass the Cluster router.
-          const clusterAttempt = this.isCluster && !retriable ? 0 : undefined;
-          reportCommandError(command, error, false, clusterAttempt);
-        }
+        reportPipelineError(
+          command,
+          this._result[i][0],
+          this[kTransaction],
+          this.isCluster ? { source: "cluster" } : undefined
+        );
       }
     }
     this.resolve(this._result.slice(0, this._result.length - ignoredCount));

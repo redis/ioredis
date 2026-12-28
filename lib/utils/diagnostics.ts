@@ -17,6 +17,7 @@ export interface DiagnosticEvents {
     internal: boolean;
     retryCount: number;
     db?: number;
+    source?: "cluster" | "setup";
     category: "network" | "tls" | "auth" | "server" | "other";
     errorType: string;
     statusCode?: string;

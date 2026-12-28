@@ -144,6 +144,20 @@ describe("OpenTelemetry default metrics", () => {
     );
   });
 
+  it("publishes direct redirects even when the counter excludes them", async () => {
+    const add = enableErrors();
+    new MockServer(30131, ([cmd]) => {
+      if (cmd === "get") return new Error("MOVED 42 127.0.0.1:30132");
+    });
+    const redis = createRedis({ port: 30131 });
+    await assert.rejects(redis.get("key"), /MOVED/);
+    sinon.assert.notCalled(add);
+    sinon.assert.calledWith(
+      tracking.independent,
+      sinon.match({ statusCode: "MOVED", internal: false, retryCount: 0 })
+    );
+  });
+
   it("keeps command errors on the original DB while the gauge follows SELECT and reconnect", async () => {
     const { collect, record, errors } = enableMetrics({
       customAttributes: { region: "west", service: "default" },

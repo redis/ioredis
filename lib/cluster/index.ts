@@ -4,6 +4,7 @@ import { AbortError, RedisError } from "redis-errors";
 import asCallback from "standard-as-callback";
 import Command from "../Command";
 import {
+  clusterFailure,
   reportCommandError,
   reportError,
   setCommandOwner,
@@ -45,6 +46,7 @@ import ClusterSubscriber from "./ClusterSubscriber";
 import ConnectionPool from "./ConnectionPool";
 import DelayQueue from "./DelayQueue";
 import {
+  clusterRetry,
   getConnectionName,
   getNodeKey,
   getUniqueHostnamesFromOptions,
@@ -748,11 +750,16 @@ class Cluster<
       const reject = command.reject;
       command.reject = function (err) {
         const partialTry = tryConnection.bind(null, true);
+        const retry = clusterRetry(_this, err, ttl);
+        if (errorChannel.hasSubscribers && !command.isSettled) {
+          reportCommandError(
+            command,
+            err,
+            clusterFailure(retry, _this.options.maxRedirections)
+          );
+        }
         _this.handleError(err, ttl, {
-          reportError: errorChannel.hasSubscribers
-            ? (internal: boolean, attempt: number) =>
-                reportCommandError(command, err, internal, attempt)
-            : undefined,
+          retry,
           moved: function (slot, key) {
             debug("command %s is moved to %s", command.name, key);
             targetSlot = Number(slot);
@@ -1086,75 +1093,38 @@ class Cluster<
    * @ignore
    */
   handleError(error: Error, ttl: { value?: any }, handlers) {
-    if (typeof ttl.value === "undefined") {
-      ttl.value = this.options.maxRedirections;
-    } else {
-      ttl.value -= 1;
-    }
-    const attempt = this.options.maxRedirections - ttl.value + 1;
-    const retryClusterDown = this.options.retryDelayOnClusterDown > 0;
-    const retryFailover =
-      error.message === CONNECTION_CLOSED_ERROR_MSG &&
-      this.options.retryDelayOnFailover > 0 &&
-      this.status === "ready";
+    const { action, slot, target, remaining } =
+      handlers.retry ?? clusterRetry(this, error, ttl);
+    ttl.value = remaining;
     if (ttl.value <= 0) {
-      // A zero limit wraps even an ordinary first failure as exhausted.
-      if (handlers.reportError) {
-        const [code] = error.message.split(" ", 1);
-        const retrySequence =
-          attempt > 1 ||
-          code === "MOVED" ||
-          code === "ASK" ||
-          code === "TRYAGAIN" ||
-          (code === "CLUSTERDOWN" && retryClusterDown) ||
-          retryFailover;
-        handlers.reportError(false, retrySequence ? attempt : 0);
-      }
       handlers.maxRedirections(
         new Error("Too many Cluster redirections. Last error: " + error)
       );
       return;
     }
-    const errv = error.message.split(" ");
-    if (errv[0] === "MOVED") {
-      const slot = Number(errv[1]);
-      // Reject redirects whose slot is not a valid integer in the cluster
-      // range. The moved handlers use the slot to index the `slots` array;
-      // a crafted token such as "__proto__" would otherwise resolve to
-      // Array.prototype and pollute it globally. See
-      // https://hackerone.com/reports/3761875
-      if (!Number.isInteger(slot) || slot < 0 || slot >= 16384) {
-        handlers.reportError?.(false, 0);
-        handlers.defaults();
-        return;
-      }
-      handlers.reportError?.(true, attempt);
+    if (action === "MOVED") {
       const timeout = this.options.retryDelayOnMoved;
       if (timeout && typeof timeout === "number") {
         this.delayQueue.push(
           "moved",
-          handlers.moved.bind(null, slot, errv[2]),
+          handlers.moved.bind(null, Number(slot), target),
           { timeout }
         );
       } else {
-        handlers.moved(slot, errv[2]);
+        handlers.moved(Number(slot), target);
       }
-    } else if (errv[0] === "ASK") {
-      handlers.reportError?.(true, attempt);
-      handlers.ask(errv[1], errv[2]);
-    } else if (errv[0] === "TRYAGAIN") {
-      handlers.reportError?.(true, attempt);
+    } else if (action === "ASK") {
+      handlers.ask(slot, target);
+    } else if (action === "TRYAGAIN") {
       this.delayQueue.push("tryagain", handlers.tryagain, {
         timeout: this.options.retryDelayOnTryAgain,
       });
-    } else if (errv[0] === "CLUSTERDOWN" && retryClusterDown) {
-      handlers.reportError?.(true, attempt);
+    } else if (action === "CLUSTERDOWN") {
       this.delayQueue.push("clusterdown", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnClusterDown,
         callback: this.refreshSlotsCache.bind(this),
       });
-    } else if (retryFailover) {
-      handlers.reportError?.(true, attempt);
+    } else if (action === "failover") {
       this.delayQueue.push("failover", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnFailover,
         callback: this.refreshSlotsCache.bind(this),

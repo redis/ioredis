@@ -381,7 +381,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         pendingConnection,
         function (err: Error | null, stream?: NetStream) {
           if (err) {
-            if (!expectedClose.has(err)) reportError(_this, err);
+            if (errorChannel.hasSubscribers && !expectedClose.has(err)) {
+              reportError(_this, err);
+            }
             _this.flushQueue(err);
             _this.silentEmit("error", err);
             reject(err);
@@ -1414,7 +1416,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         rejectCommand(item, err);
         break;
       case 2:
-        reportError(this, err, true, item.select);
+        if (errorChannel.hasSubscribers) {
+          reportError(this, err, { internal: true }, item.select);
+        }
         if (this.status !== "reconnecting") {
           this.disconnect(true);
         }
@@ -1580,7 +1584,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           start === undefined ? undefined : performance.now() - start,
       });
     } else if (status === "close" || status === "end") {
-      this[connectStarted] = undefined;
+      if (this[connectStarted] !== undefined) this[connectStarted] = undefined;
       if (
         closedChannel.hasSubscribers &&
         (previous === "ready" || status === "close")
