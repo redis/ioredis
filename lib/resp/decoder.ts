@@ -967,6 +967,11 @@ export class Decoder {
       case RESP_TYPES.BLOB_STRING:
         return this.#decodeBlobString(String, chunk);
 
+      // decode verbatim string map key as string (and not as buffer, whose
+      // coercion would slip past the __proto__ guard in #decodeMapAsObject)
+      case RESP_TYPES.VERBATIM_STRING:
+        return this.#decodeVerbatimString(String, chunk);
+
       // RESP3 attribute: resume on the key path so the key is still forced to a string
       case RESP_TYPES.ATTRIBUTE:
         return this.#decodeAttribute(

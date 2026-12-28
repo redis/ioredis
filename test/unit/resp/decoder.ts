@@ -575,6 +575,23 @@ describe("RESP Decoder", () => {
       replies: [{ a: "foo", b: "barbaz" }],
     });
 
+    test("with a verbatim string __proto__ key", {
+      typeMapping: {
+        [RESP_TYPES.VERBATIM_STRING]: Buffer,
+      },
+      toWrite: Buffer.from(
+        "%1\r\n=13\r\ntxt:__proto__\r\n%1\r\n+isAdmin\r\n#t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: true },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
     test("of blob strings (HGETALL) as Array", {
       typeMapping: {
         [RESP_TYPES.MAP]: Array,
