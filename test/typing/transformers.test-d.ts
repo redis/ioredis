@@ -27,11 +27,14 @@ expectType<Promise<"OK">>(redis.mset(bufferMap));
 expectType<Promise<"OK">>(redis.mset(mixedMap));
 
 // msetnx
-expectType<Promise<"OK">>(redis.msetnx(user));
-expectType<Promise<"OK">>(redis.msetnx(stringMap));
-expectType<Promise<"OK">>(redis.msetnx(numberMap));
-expectType<Promise<"OK">>(redis.msetnx(bufferMap));
-expectType<Promise<"OK">>(redis.msetnx(mixedMap));
+expectType<Promise<number>>(redis.msetnx(user));
+expectType<Promise<number>>(redis.msetnx(stringMap));
+expectType<Promise<number>>(redis.msetnx(numberMap));
+expectType<Promise<number>>(redis.msetnx(bufferMap));
+expectType<Promise<number>>(redis.msetnx(mixedMap));
+redis.msetnx(user, (_err, reply) => {
+  expectType<number | undefined>(reply);
+});
 
 // hmset
 expectType<Promise<"OK">>(redis.hmset("key", user));
