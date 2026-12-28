@@ -3031,8 +3031,8 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(N) where N is the number of keys to set.
    * - _since_: 1.0.1
    */
-  msetnx(object: object, callback?: Callback<'OK'>): Result<'OK', Context>
-  msetnx(map: Map<string | Buffer | number, string | Buffer | number>, callback?: Callback<'OK'>): Result<'OK', Context>
+  msetnx(object: object, callback?: Callback<number>): Result<number, Context>
+  msetnx(map: Map<string | Buffer | number, string | Buffer | number>, callback?: Callback<number>): Result<number, Context>
   msetnx(...args: [...data: (RedisKey | string | Buffer | number)[], callback: Callback<number>]): Result<number, Context>;
   msetnx(...args: [...data: (RedisKey | string | Buffer | number)[]]): Result<number, Context>;
 

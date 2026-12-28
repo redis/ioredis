@@ -1,10 +1,10 @@
-const msetOverrides = {
+const msetOverrides = (returnType) => ({
   overwrite: false,
   defs: [
-    "$1(object: object, callback?: Callback<'OK'>): Result<'OK', Context>",
-    "$1(map: Map<string | Buffer | number, string | Buffer | number>, callback?: Callback<'OK'>): Result<'OK', Context>",
+    `$1(object: object, callback?: Callback<${returnType}>): Result<${returnType}, Context>`,
+    `$1(map: Map<string | Buffer | number, string | Buffer | number>, callback?: Callback<${returnType}>): Result<${returnType}, Context>`,
   ],
-};
+});
 
 module.exports = {
   hgetall: {
@@ -27,8 +27,8 @@ module.exports = {
       "$1(keys: RedisKey | RedisKey[], callback?: Callback<number>): Result<number, Context>",
     ],
   },
-  mset: msetOverrides,
-  msetnx: msetOverrides,
+  mset: msetOverrides("'OK'"),
+  msetnx: msetOverrides("number"),
   hset: {
     overwrite: false,
     defs: [
