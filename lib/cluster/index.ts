@@ -3,10 +3,17 @@ import { EventEmitter } from "events";
 import { AbortError, RedisError } from "redis-errors";
 import asCallback from "standard-as-callback";
 import Command from "../Command";
+import {
+  clusterFailure,
+  reportCommandError,
+  reportError,
+  setCommandOwner,
+} from "../utils/commandErrors";
+import { errorChannel } from "../utils/diagnostics";
+import { getClientRegistry } from "../opentelemetry";
 import ClusterAllFailedError from "../errors/ClusterAllFailedError";
 import Pipeline from "../Pipeline";
 import Redis from "../Redis";
-import { getClientRegistry } from "../opentelemetry";
 import { cloneClientMetrics } from "../redis/RedisOptions";
 import ScanStream from "../ScanStream";
 import { addTransactionSupport, Transaction } from "../transaction";
@@ -39,6 +46,7 @@ import ClusterSubscriber from "./ClusterSubscriber";
 import ConnectionPool from "./ConnectionPool";
 import DelayQueue from "./DelayQueue";
 import {
+  clusterRetry,
   getConnectionName,
   getNodeKey,
   getUniqueHostnamesFromOptions,
@@ -93,6 +101,26 @@ export type ClusterStatus =
   | "ready"
   | "reconnecting"
   | "disconnecting";
+
+// A local rejection or queue timeout belongs to the Cluster, even if a
+// previous attempt reached a node. Redis takes ownership when sent.
+function ownLocalCommand(
+  cluster: Cluster<ReplyMappingMode>,
+  command: Command
+): void {
+  if (errorChannel.hasSubscribers && !command.isSettled) {
+    setCommandOwner(command, cluster);
+  }
+}
+
+function rejectLocal(
+  cluster: Cluster<ReplyMappingMode>,
+  command: Command,
+  error: Error
+): void {
+  ownLocalCommand(cluster, command);
+  command.reject(error);
+}
 
 /**
  * Client for the official Redis Cluster
@@ -445,6 +473,9 @@ class Cluster<
           }
         })
         .catch((err) => {
+          if (this.connectionEpoch === epoch && this.status === "connecting") {
+            reportError(this, err);
+          }
           this.setStatus("close");
           this.handleCloseEvent(err);
           this.invokeReadyDelayedCallbacks(err);
@@ -677,7 +708,7 @@ class Cluster<
       this.connect().catch(noop);
     }
     if (this.status === "end") {
-      command.reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+      rejectLocal(this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
       return command.promise;
     }
     if (
@@ -719,7 +750,16 @@ class Cluster<
       const reject = command.reject;
       command.reject = function (err) {
         const partialTry = tryConnection.bind(null, true);
+        const retry = clusterRetry(_this, err, ttl);
+        if (errorChannel.hasSubscribers && !command.isSettled) {
+          reportCommandError(
+            command,
+            err,
+            clusterFailure(retry, _this.options.maxRedirections)
+          );
+        }
         _this.handleError(err, ttl, {
+          retry,
           moved: function (slot, key) {
             debug("command %s is moved to %s", command.name, key);
             targetSlot = Number(slot);
@@ -788,7 +828,7 @@ class Cluster<
 
     function tryConnection(random?: boolean, asking?: string) {
       if (_this.status === "end") {
-        command.reject(new AbortError("Cluster is ended."));
+        rejectLocal(_this, command, new AbortError("Cluster is ended."));
         return;
       }
       let redis;
@@ -823,7 +863,9 @@ class Cluster<
               _this.shardedSubscribers.getResponsibleSubscriber(targetSlot);
 
             if (!sub) {
-              command.reject(
+              rejectLocal(
+                _this,
+                command,
                 new AbortError(`No sharded subscriber for slot: ${targetSlot}`)
               );
               return;
@@ -844,7 +886,9 @@ class Cluster<
             if (status !== -1) {
               redis = sub.getInstance();
             } else {
-              command.reject(
+              rejectLocal(
+                _this,
+                command,
                 new AbortError(
                   "Possible CROSSSLOT error: All channels must hash to the same slot"
                 )
@@ -853,7 +897,9 @@ class Cluster<
           } else {
             redis = _this.subscriber.getInstance();
             if (!redis && _this.options.subscriberNodeRole !== "all") {
-              command.reject(
+              rejectLocal(
+                _this,
+                command,
                 new AbortError(
                   `No node matching subscriberNodeRole "${_this.options.subscriberNodeRole}" is available for the cluster subscriber`
                 )
@@ -863,7 +909,11 @@ class Cluster<
           }
 
           if (!redis) {
-            command.reject(new AbortError("No subscriber for the cluster"));
+            rejectLocal(
+              _this,
+              command,
+              new AbortError("No subscriber for the cluster")
+            );
             return;
           }
         } else {
@@ -910,7 +960,7 @@ class Cluster<
             ) {
               _this.refreshSlotsCache();
             }
-            command.reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+            rejectLocal(_this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
             return;
           }
           if (!redis) {
@@ -926,7 +976,7 @@ class Cluster<
             redis.status !== "ready" &&
             redis.status !== "wait"
           ) {
-            command.reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+            rejectLocal(_this, command, new Error(CONNECTION_CLOSED_ERROR_MSG));
             return;
           }
         }
@@ -935,6 +985,7 @@ class Cluster<
         }
       }
       if (!redis && _this.options.enableOfflineQueue) {
+        ownLocalCommand(_this, command);
         // Redis#sendCommand keeps a running timer, so the deadline does not
         // restart once the command reaches a node. Pipelined commands (with a
         // stream) are left alone: Pipeline#fillResult retries them by resetting
@@ -961,7 +1012,9 @@ class Cluster<
       }
 
       if (!redis) {
-        command.reject(
+        rejectLocal(
+          _this,
+          command,
           new Error(
             "Cluster isn't ready and enableOfflineQueue options is false"
           )
@@ -999,7 +1052,7 @@ class Cluster<
               },
               (error: Error) => {
                 if (!command.isSettled) {
-                  command.reject(error);
+                  rejectLocal(_this, command, error);
                 }
               }
             );
@@ -1040,58 +1093,38 @@ class Cluster<
    * @ignore
    */
   handleError(error: Error, ttl: { value?: any }, handlers) {
-    if (typeof ttl.value === "undefined") {
-      ttl.value = this.options.maxRedirections;
-    } else {
-      ttl.value -= 1;
-    }
+    const { action, slot, target, remaining } =
+      handlers.retry ?? clusterRetry(this, error, ttl);
+    ttl.value = remaining;
     if (ttl.value <= 0) {
       handlers.maxRedirections(
         new Error("Too many Cluster redirections. Last error: " + error)
       );
       return;
     }
-    const errv = error.message.split(" ");
-    if (errv[0] === "MOVED") {
-      const slot = Number(errv[1]);
-      // Reject redirects whose slot is not a valid integer in the cluster
-      // range. The moved handlers use the slot to index the `slots` array;
-      // a crafted token such as "__proto__" would otherwise resolve to
-      // Array.prototype and pollute it globally. See
-      // https://hackerone.com/reports/3761875
-      if (!Number.isInteger(slot) || slot < 0 || slot >= 16384) {
-        handlers.defaults();
-        return;
-      }
+    if (action === "MOVED") {
       const timeout = this.options.retryDelayOnMoved;
       if (timeout && typeof timeout === "number") {
         this.delayQueue.push(
           "moved",
-          handlers.moved.bind(null, slot, errv[2]),
+          handlers.moved.bind(null, Number(slot), target),
           { timeout }
         );
       } else {
-        handlers.moved(slot, errv[2]);
+        handlers.moved(Number(slot), target);
       }
-    } else if (errv[0] === "ASK") {
-      handlers.ask(errv[1], errv[2]);
-    } else if (errv[0] === "TRYAGAIN") {
+    } else if (action === "ASK") {
+      handlers.ask(slot, target);
+    } else if (action === "TRYAGAIN") {
       this.delayQueue.push("tryagain", handlers.tryagain, {
         timeout: this.options.retryDelayOnTryAgain,
       });
-    } else if (
-      errv[0] === "CLUSTERDOWN" &&
-      this.options.retryDelayOnClusterDown > 0
-    ) {
+    } else if (action === "CLUSTERDOWN") {
       this.delayQueue.push("clusterdown", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnClusterDown,
         callback: this.refreshSlotsCache.bind(this),
       });
-    } else if (
-      error.message === CONNECTION_CLOSED_ERROR_MSG &&
-      this.options.retryDelayOnFailover > 0 &&
-      this.status === "ready"
-    ) {
+    } else if (action === "failover") {
       this.delayQueue.push("failover", handlers.connectionClosed, {
         timeout: this.options.retryDelayOnFailover,
         callback: this.refreshSlotsCache.bind(this),

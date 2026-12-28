@@ -54,6 +54,7 @@ export interface MaintenanceConnection {
   readonly options: MaintenanceTimeoutOptions;
   extendPendingCommandTimeouts(policy: TimeoutPolicy): void;
   rearmSocketTimeout(): void;
+  onRelaxedTimeout?(notification: MaintenanceWindowType | null): void;
   flushOfflineQueue(): void;
   canHandoff(): boolean;
   getConfiguredEndpoint(): HandoffEndpoint | null;
@@ -195,6 +196,7 @@ export default class MaintenanceManager {
    * replays the offline queue.
    */
   reset(): void {
+    if (this.isMaintenanceActive()) this.connection.onRelaxedTimeout?.(null);
     this.windows.forEach((timer) => clearTimeout(timer));
     this.windows.clear();
     this.clearMovingReconnectTimer();
@@ -232,6 +234,7 @@ export default class MaintenanceManager {
 
     if (!wasActive) {
       this.relaxTimeouts();
+      this.connection.onRelaxedTimeout?.(type);
     }
   }
 
@@ -448,6 +451,7 @@ export default class MaintenanceManager {
    * re-armed with the normal value.
    */
   private restoreSocketTimeout(): void {
+    this.connection.onRelaxedTimeout?.(null);
     debug("all windows closed; restoring normal socket timeout");
     try {
       this.connection.rearmSocketTimeout();

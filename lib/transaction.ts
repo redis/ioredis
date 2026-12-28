@@ -1,9 +1,10 @@
 import { wrapMultiResult, noop } from "./utils";
 import asCallback from "standard-as-callback";
-import Pipeline from "./Pipeline";
+import Pipeline, { kTransaction } from "./Pipeline";
 import { Callback } from "./types";
 import { ChainableCommander } from "./utils/RedisCommander";
 import { traceBatch } from "./tracing";
+import { errorChannel } from "./utils/diagnostics";
 
 export interface Transaction<Mapping extends "resp2" | "resp3" = "resp2"> {
   pipeline(commands?: unknown[][]): ChainableCommander<Mapping>;
@@ -66,6 +67,8 @@ export function addTransactionSupport(redis) {
       if (this.nodeifiedPromise) {
         return exec.call(pipeline);
       }
+
+      if (errorChannel.hasSubscribers) pipeline[kTransaction] = true;
 
       // Count only user commands (exclude MULTI/EXEC wrappers).
       const batchSize = Math.max(pipeline.length - 2, 0);

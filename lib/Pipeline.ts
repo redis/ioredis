@@ -8,7 +8,9 @@ import Command from "./Command";
 import { Callback, PipelineWriteableStream } from "./types";
 import { constants } from "buffer";
 import { noop } from "./utils";
-import { getNodeKey } from "./cluster/util";
+import { clusterRetry, getNodeKey } from "./cluster/util";
+import { errorChannel } from "./utils/diagnostics";
+import { clusterFailure, reportPipelineError } from "./utils/commandErrors";
 import Commander from "./utils/Commander";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
 
@@ -35,6 +37,14 @@ function generateMultiWithNodes(redis, keys) {
 function isRedirectionError(err: Error): boolean {
   const code = typeof err?.message === "string" && err.message.split(" ")[0];
   return code === "MOVED" || code === "ASK" || code === "TRYAGAIN";
+}
+
+// Only redis.multi() unwraps EXEC and rejects the whole transaction.
+export const kTransaction = Symbol("transaction");
+
+// The pipeline decrements its transaction depth before enqueueing EXEC.
+function isTransactionCommand(command: Command): boolean {
+  return command.inTransaction || command.name === "exec";
 }
 
 // A successful command outside a transaction keeps the pipeline from being
@@ -141,12 +151,13 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       return;
     }
 
+    const queue = this._queue;
     if (this.isCluster) {
       let retriable = true;
-      let commonError: { name: string; message: string };
+      let commonError: Error;
       for (let i = 0; i < this._result.length; ++i) {
         const error = this._result[i][0];
-        const command = this._queue[i];
+        const command = queue[i];
         if (error) {
           if (
             command.name === "exec" &&
@@ -156,10 +167,7 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
             continue;
           }
           if (!commonError) {
-            commonError = {
-              name: error.name,
-              message: error.message,
-            };
+            commonError = error;
           } else if (
             commonError.name !== error.name ||
             commonError.message !== error.message
@@ -174,13 +182,26 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       }
       if (commonError && retriable) {
         const _this = this;
-        const errv = commonError.message.split(" ");
-        const queue = this._queue;
+        const cluster = this.redis as Cluster;
+        this.leftRedirections ??= {};
+        const retry = clusterRetry(cluster, commonError, this.leftRedirections);
+        const failure = errorChannel.hasSubscribers
+          ? clusterFailure(retry, cluster.options.maxRedirections)
+          : undefined;
         let inTransaction = false;
         this._queue = [];
         for (let i = 0; i < queue.length; ++i) {
+          if (failure && this._result[i][0]) {
+            reportPipelineError(
+              queue[i],
+              this._result[i][0],
+              this[kTransaction],
+              failure,
+              commonError
+            );
+          }
           if (
-            errv[0] === "ASK" &&
+            retry.action === "ASK" &&
             !inTransaction &&
             queue[i].name !== "asking" &&
             (!queue[i - 1] || queue[i - 1].name !== "asking")
@@ -195,14 +216,11 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
         }
 
         let matched = true;
-        if (typeof this.leftRedirections === "undefined") {
-          this.leftRedirections = {};
-        }
         const exec = function () {
           _this.exec();
         };
-        const cluster = this.redis as Cluster;
         cluster.handleError(commonError, this.leftRedirections, {
+          retry,
           moved: function (slot: number, key: string) {
             const mapped = cluster["natMapper"](key);
             const mappedKey = getNodeKey(mapped);
@@ -242,12 +260,23 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       }
     }
 
+    // Rebuilt batches were observed with their original result indexes.
+    const observe = errorChannel.hasSubscribers && this._queue === queue;
     let ignoredCount = 0;
     for (let i = 0; i < this._queue.length - ignoredCount; ++i) {
       if (this._queue[i + ignoredCount].ignore) {
         ignoredCount += 1;
       }
       this._result[i] = this._result[i + ignoredCount];
+      if (observe && this._result[i]?.[0]) {
+        const command = this._queue[i + ignoredCount];
+        reportPipelineError(
+          command,
+          this._result[i][0],
+          this[kTransaction],
+          this.isCluster ? { source: "cluster" } : undefined
+        );
+      }
     }
     this.resolve(this._result.slice(0, this._result.length - ignoredCount));
   }
@@ -480,8 +509,7 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
       if (
         resendRedirected &&
         !command.ignore &&
-        !command.inTransaction &&
-        command.name !== "exec" &&
+        !isTransactionCommand(command) &&
         (!stream.containsMulti || isReadOnly(command))
       ) {
         resendOnRedirection(_this.redis as Cluster, command, node);

@@ -1,5 +1,7 @@
 import rDebug = require("debug");
 import * as sinon from "sinon";
+import { once } from "node:events";
+import MockServer from "../helpers/mock_server";
 import { expect } from "chai";
 import Command from "../../lib/Command";
 import HimportCoordinator, * as HimportCoordinatorModule from "../../lib/himport/HimportCoordinator";
@@ -179,6 +181,27 @@ describe("Redis", () => {
       expect(retryStrategy(1)).to.eql(249);
       expect(retryStrategy(8)).to.eql(5199);
     });
+  });
+
+  it("keeps a connectStarted script callable across reconnects without metrics", async () => {
+    new MockServer(32132, ([cmd]) => {
+      if (cmd === "eval") return 1;
+    });
+    const redis = new Redis({
+      port: 32132,
+      lazyConnect: true,
+      scripts: { connectStarted: { numberOfKeys: 0, lua: "return 1" } },
+    }) as Redis & { connectStarted(): Promise<number> };
+    try {
+      await redis.connect();
+      expect(await redis.connectStarted()).to.equal(1);
+      redis.disconnect();
+      await once(redis, "end");
+      await redis.connect();
+      expect(await redis.connectStarted()).to.equal(1);
+    } finally {
+      redis.disconnect();
+    }
   });
 
   describe("#end", () => {

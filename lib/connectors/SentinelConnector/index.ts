@@ -1,16 +1,14 @@
 import { EventEmitter } from "events";
 import { createConnection, TcpNetConnectOpts } from "net";
 import { NatMap } from "../../cluster/ClusterOptions";
-import {
-  CONNECTION_CLOSED_ERROR_MSG,
-  packObject,
-  sample,
-  Debug,
-} from "../../utils";
+import { packObject, sample, Debug } from "../../utils";
 import { connect as createTLSConnection, ConnectionOptions } from "tls";
 import SentinelIterator from "./SentinelIterator";
 import { RedisClient, SentinelAddress, Sentinel } from "./types";
-import AbstractConnector, { ErrorEmitter } from "../AbstractConnector";
+import AbstractConnector, {
+  cancelledConnection,
+  ErrorEmitter,
+} from "../AbstractConnector";
 import { NetStream, ProtocolVersion, ReplyMappingMode } from "../../types";
 import Redis from "../../Redis";
 import { RedisOptions } from "../../redis/RedisOptions";
@@ -191,7 +189,7 @@ export default class SentinelConnector extends AbstractConnector {
       }
 
       if (!this.connecting) {
-        throw new Error(CONNECTION_CLOSED_ERROR_MSG);
+        throw cancelledConnection();
       }
 
       if (

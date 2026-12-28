@@ -35,9 +35,10 @@ export default class ClientRegistry {
     this.clients.delete(id);
   });
 
-  register(client: DiagnosticClient): void {
+  /** Returns true only to the caller that installed this registration. */
+  register(client: DiagnosticClient): boolean {
     const id = clientId(client);
-    if (this.clients.has(id)) return;
+    if (this.clients.has(id)) return false;
     if (!this.identities.has(client.options)) {
       this.identities.set(
         client.options,
@@ -46,6 +47,7 @@ export default class ClientRegistry {
     }
     this.clients.set(id, new WeakRef(client));
     this.abandoned.register(client, id, client);
+    return true;
   }
 
   unregister(client: DiagnosticClient): void {
@@ -99,7 +101,9 @@ export default class ClientRegistry {
     const host = telemetryHost(stream?.remoteAddress);
     const port = stream?.remotePort;
     const identity = this.identities.get(options);
-    identity.pool ??= poolName(host, port, options.db);
+    if (host || port != null) {
+      identity.pool ??= poolName(host, port, options.db);
+    }
     return {
       identity,
       host,

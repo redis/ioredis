@@ -2,7 +2,7 @@ import AbstractConnector from "../../lib/connectors/AbstractConnector";
 import type { ClientAttributes } from "../../lib/ClientRegistry";
 import { expect } from "chai";
 import { once } from "events";
-import { loadCopy } from "../helpers/otel";
+import { loadCopy, trackSubscriptions } from "../helpers/otel";
 import type { Redis, Cluster } from "../../lib";
 import MockServer, { pubSubReply, pushFrame } from "../helpers/mock_server";
 
@@ -15,8 +15,14 @@ async function disconnect(client: Redis | Cluster) {
 describe("OpenTelemetry client registry", () => {
   const { Redis, Cluster, OpenTelemetry, getClientRegistry, clientId } =
     loadCopy();
-  OpenTelemetry.init({ metrics: { enabled: true } });
-  const registry = getClientRegistry();
+  let tracking: ReturnType<typeof trackSubscriptions>;
+  let registry: ReturnType<typeof getClientRegistry>;
+  before(() => {
+    tracking = trackSubscriptions();
+    OpenTelemetry.init({ metrics: { enabled: true } });
+    registry = getClientRegistry();
+  });
+  after(() => tracking.restore());
 
   const clients = () => {
     const result: ClientAttributes[] = [];
@@ -82,6 +88,39 @@ describe("OpenTelemetry client registry", () => {
     expect(identity.parentId).to.match(
       /^cache\.invalid:7000,unknown:7001-[a-f0-9]{8}$/
     );
+  });
+
+  it("defers the Sentinel pool until the data endpoint is available", async () => {
+    const redis = new Redis({
+      sentinels: [{ host: "seed.invalid", port: 26379 }],
+      name: "master",
+      lazyConnect: true,
+    });
+    const id = clientId(redis);
+    const pool = () => registry.getAttributes(id).identity.pool;
+    try {
+      expect(pool()).to.be.undefined;
+      redis.stream = {
+        remoteAddress: "redis://user:M02_SECRET@cache.invalid",
+      } as Redis["stream"];
+      expect(pool()).to.be.undefined;
+
+      redis.stream = {
+        remoteAddress: "192.0.2.1",
+        remotePort: 6380,
+      } as Redis["stream"];
+      const initial = pool();
+      expect(initial).to.match(/^192\.0\.2\.1:6380\/0-[a-f0-9]{8}$/);
+      expect(pool()).to.equal(initial);
+
+      redis.stream = {
+        remoteAddress: "192.0.2.2",
+        remotePort: 6381,
+      } as Redis["stream"];
+      expect(pool()).to.equal(initial);
+    } finally {
+      await disconnect(redis);
+    }
   });
 
   it("omits unsafe Sentinel and data connection addresses", async () => {

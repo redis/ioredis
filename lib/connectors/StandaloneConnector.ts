@@ -1,8 +1,10 @@
 import { createConnection, IpcNetConnectOpts, TcpNetConnectOpts } from "net";
 import { connect as createTLSConnection, ConnectionOptions } from "tls";
 import { NetStream } from "../types";
-import { CONNECTION_CLOSED_ERROR_MSG } from "../utils";
-import AbstractConnector, { ErrorEmitter } from "./AbstractConnector";
+import AbstractConnector, {
+  cancelledConnection,
+  ErrorEmitter,
+} from "./AbstractConnector";
 import type TLSProfiles from "../constants/TLSProfiles";
 
 type TcpOptions = Pick<TcpNetConnectOpts, "port" | "host" | "family">;
@@ -58,7 +60,7 @@ export default class StandaloneConnector extends AbstractConnector {
     return new Promise<NetStream>((resolve, reject) => {
       process.nextTick(() => {
         if (!this.connecting) {
-          reject(new Error(CONNECTION_CLOSED_ERROR_MSG));
+          reject(cancelledConnection());
           return;
         }
 
