@@ -514,6 +514,29 @@ describe("RESP Decoder", () => {
       ],
     });
 
+    // #2401
+    for (const [name, key] of [
+      ["simple string", "+__proto__\r\n"],
+      ["blob string", "$9\r\n__proto__\r\n"],
+      ["verbatim string", "=13\r\ntxt:__proto__\r\n"],
+      ["array", "*1\r\n$9\r\n__proto__\r\n"],
+    ]) {
+      test(`{ __proto__: { isAdmin: 't' } } with a ${name} key`, {
+        typeMapping: {
+          [RESP_TYPES.VERBATIM_STRING]: Buffer,
+        },
+        toWrite: Buffer.from(`%1\r\n${key}%1\r\n+isAdmin\r\n+t\r\n`),
+        replies: [
+          Object.defineProperty({}, "__proto__", {
+            value: { isAdmin: "t" },
+            configurable: true,
+            enumerable: true,
+            writable: true,
+          }),
+        ],
+      });
+    }
+
     test("{ '0'..'9': <key> } as Map", {
       typeMapping: {
         [RESP_TYPES.MAP]: Map,

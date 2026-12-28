@@ -45,6 +45,29 @@ export const PUSH_TYPE_MAPPING = {
 // Attribute contents aren't surfaced to callers.
 function discardAttribute() {}
 
+// Only simple and blob string keys are always decoded to strings. Any other key
+// (e.g. a verbatim string decoded to a Buffer) is converted here, the same way
+// a property access would, so that the guard below sees the real name.
+function setObjectEntry(object, key, value) {
+  if (typeof key !== "string") {
+    key = String(key);
+  }
+
+  // Guard "__proto__"/"constructor" via defineProperty, where a bare
+  // assignment would tamper with the object. Issue #1267. Normal keys take
+  // the fast plain-assignment path.
+  if (key === "__proto__" || key === "constructor") {
+    Object.defineProperty(object, key, {
+      value,
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+  } else {
+    object[key] = value;
+  }
+}
+
 // this was written with performance in mind, so it's not very readable... sorry :(
 
 interface DecoderOptions {
@@ -1082,19 +1105,7 @@ export class Decoder {
         );
       }
 
-      // Guard "__proto__"/"constructor" via defineProperty, where a bare
-      // assignment would tamper with the object. Issue #1267. Normal keys take
-      // the fast plain-assignment path.
-      if (key === "__proto__" || key === "constructor") {
-        Object.defineProperty(object, key, {
-          value,
-          configurable: true,
-          enumerable: true,
-          writable: true,
-        });
-      } else {
-        object[key] = value;
-      }
+      setObjectEntry(object, key, value);
       --remaining;
     }
 
@@ -1136,19 +1147,7 @@ export class Decoder {
       );
     }
 
-    // Guard "__proto__"/"constructor" via defineProperty, where a bare
-    // assignment would tamper with the object. Issue #1267. Normal keys take
-    // the fast plain-assignment path.
-    if (key === "__proto__" || key === "constructor") {
-      Object.defineProperty(object, key, {
-        value,
-        configurable: true,
-        enumerable: true,
-        writable: true,
-      });
-    } else {
-      object[key] = value;
-    }
+    setObjectEntry(object, key, value);
 
     return this.#decodeMapAsObject(object, remaining - 1, typeMapping, chunk);
   }
@@ -1173,19 +1172,7 @@ export class Decoder {
       );
     }
 
-    // Guard "__proto__"/"constructor" via defineProperty, where a bare
-    // assignment would tamper with the object. Issue #1267. Normal keys take
-    // the fast plain-assignment path.
-    if (key === "__proto__" || key === "constructor") {
-      Object.defineProperty(object, key, {
-        value,
-        configurable: true,
-        enumerable: true,
-        writable: true,
-      });
-    } else {
-      object[key] = value;
-    }
+    setObjectEntry(object, key, value);
 
     return this.#decodeMapAsObject(object, remaining - 1, typeMapping, chunk);
   }
