@@ -76,6 +76,17 @@ describe("cluster", () => {
     await rejects(cluster.get("key"), { message: "Connection is closed." });
   });
 
+  it("clears the slots timer when an ended cluster is disconnected", () => {
+    const cluster = new Cluster([{ port: 7777 }], { lazyConnect: true });
+    cluster.status = "end";
+    cluster["slotsTimer"] = setTimeout(() => {}, 60_000);
+
+    cluster.disconnect();
+
+    expect(cluster["slotsTimer"]).to.equal(null);
+    expect(cluster.status).to.equal("end");
+  });
+
   describe("#nodes()", () => {
     it("throws when role is invalid", () => {
       const cluster = new Cluster([{}]);

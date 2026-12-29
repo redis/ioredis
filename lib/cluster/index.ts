@@ -449,6 +449,12 @@ class Cluster<
   disconnect(reconnect = false) {
     const status = this.status;
     if (status === "end") {
+      // The timer and subscribers outlive a retry strategy that gave up.
+      this.clearNodesRefreshInterval();
+      this.subscriber.stop();
+      if (this.options.shardedSubscribers) {
+        this.shardedSubscribers.stop();
+      }
       return;
     }
 
