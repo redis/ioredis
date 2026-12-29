@@ -169,6 +169,8 @@ export default class ClusterSubscriber {
       family: options.family,
       enableReadyCheck: true,
       connectionName: getConnectionName(connectionPrefix, options.connectionName),
+      disableClientInfo: options.disableClientInfo,
+      clientInfoTag: options.clientInfoTag,
       lazyConnect: true,
       tls: options.tls,
       protocol: options.protocol,

@@ -201,5 +201,33 @@ describe("clientInfo", function () {
 
       expect(clientInfoCommands).to.have.length(0);
     });
+
+    it("should not send client info from the subscriber when disableClientInfo is true", async () => {
+      cluster = new Redis.Cluster([{ host: "127.0.0.1", port: 30001 }], {
+        redisOptions: {
+          disableClientInfo: true,
+        },
+      });
+      await cluster.subscribe("foo");
+
+      expect(clientInfoCommands).to.have.length(0);
+    });
+
+    it("should append clientInfoTag to the library name of the subscriber", async () => {
+      cluster = new Redis.Cluster([{ host: "127.0.0.1", port: 30001 }], {
+        redisOptions: {
+          clientInfoTag: "tag-test",
+        },
+      });
+      await cluster.ping();
+      clientInfoCommands.length = 0;
+
+      await cluster.subscribe("foo");
+
+      const libNames = clientInfoCommands
+        .filter((cmd) => cmd.key === "LIB-NAME")
+        .map((cmd) => cmd.value);
+      expect(libNames).to.eql(["ioredis(tag-test)"]);
+    });
   });
 });
