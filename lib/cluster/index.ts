@@ -388,14 +388,21 @@ class Cluster<
             }
             if (this.options.enableReadyCheck) {
               this.readyCheck((err, fail) => {
+                // quit() or disconnect() was called during the check
+                if (this.status !== "connect") {
+                  debug(
+                    "discard the ready check because the status changed to %s",
+                    this.status
+                  );
+                  reject(new RedisError("Connection is aborted"));
+                  return;
+                }
                 if (err || fail) {
                   debug(
                     "Ready check failed (%s). Reconnecting...",
                     err || fail
                   );
-                  if (this.status === "connect") {
-                    this.disconnect(true);
-                  }
+                  this.disconnect(true);
                 } else {
                   readyHandler();
                 }
