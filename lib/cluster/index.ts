@@ -448,6 +448,10 @@ class Cluster<
    */
   disconnect(reconnect = false) {
     const status = this.status;
+    if (status === "end") {
+      return;
+    }
+
     this.setStatus("disconnecting");
 
     if (!reconnect) {

@@ -4,6 +4,7 @@ import Command from "../../../lib/Command";
 import { WriteableStream } from "../../../lib/types";
 import * as sinon from "sinon";
 import { expect } from "chai";
+import { rejects } from "assert";
 
 describe("cluster", () => {
   let stub: sinon.SinonStub | undefined;
@@ -62,6 +63,17 @@ describe("cluster", () => {
   it("disables slotsRefreshInterval by default", () => {
     const cluster = new Cluster([{}]);
     expect(cluster.options.slotsRefreshInterval).to.eql(undefined);
+  });
+
+  it("keeps an ended cluster closed when disconnected again", async () => {
+    const cluster = new Cluster([{ port: 7777 }], { lazyConnect: true });
+
+    cluster.disconnect();
+    expect(cluster.status).to.equal("end");
+
+    cluster.disconnect();
+    expect(cluster.status).to.equal("end");
+    await rejects(cluster.get("key"), { message: "Connection is closed." });
   });
 
   describe("#nodes()", () => {
