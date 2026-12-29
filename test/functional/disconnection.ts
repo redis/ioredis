@@ -46,6 +46,50 @@ describe("disconnection", () => {
     });
   });
 
+  describe("when the connection closes during the handshake", () => {
+    it("should reject the commands sent by the user", async () => {
+      new MockServer(30001, (argv, socket, flags) => {
+        if (argv[0] === "client" && argv[1] === "ID") {
+          flags.hang = true;
+          socket.destroy();
+        }
+      });
+      const redis = new Redis({ port: 30001, retryStrategy: () => 1 });
+      await new Promise((resolve) => redis.once("connect", resolve));
+
+      await expect(redis.client("ID")).to.be.rejectedWith(
+        "Command aborted due to connection close"
+      );
+      await redis.set("foo", "bar");
+      redis.disconnect();
+    });
+
+    [2, 3].forEach((protocol: 2 | 3) => {
+      it(`should not emit an error for the interrupted handshake (RESP${protocol})`, async () => {
+        let selects = 0;
+        new MockServer(30001, (argv, socket, flags) => {
+          if (argv[0] === "select" && ++selects === 1) {
+            flags.hang = true;
+            socket.end();
+          }
+        });
+        const redis = new Redis({
+          port: 30001,
+          db: 1,
+          protocol,
+          retryStrategy: () => 1,
+        });
+        const onError = sinon.spy();
+        redis.on("error", onError);
+        await new Promise((resolve) => redis.once("ready", resolve));
+        redis.disconnect();
+
+        expect(selects).to.equal(2);
+        expect(onError.args).to.eql([]);
+      });
+    });
+  });
+
   it("should clear all timers on server exits", (done) => {
     const server = new MockServer(30000);
 

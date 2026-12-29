@@ -28,6 +28,13 @@ export interface HandshakeCommand {
 
 function getHandshakeCommands(self: any): HandshakeCommand[] {
   const commands: HandshakeCommand[] = [];
+  const emitError = (err: Error) => {
+    // Not a failed command: the connection closed during the handshake, and
+    // the next one starts the handshake over.
+    if (err.name !== "AbortError") {
+      self.silentEmit("error", err);
+    }
+  };
 
   if (self.condition.protocol === 3) {
     const helloCommandArgs: Array<string | number> = [self.condition.protocol];
@@ -59,7 +66,7 @@ function getHandshakeCommands(self: any): HandshakeCommand[] {
     commands.push({
       kind: "select",
       send: () => self.select(self.condition.select),
-      errorHandler: (err) => self.silentEmit("error", err),
+      errorHandler: emitError,
     });
   }
 
@@ -111,7 +118,7 @@ function getHandshakeCommands(self: any): HandshakeCommand[] {
         send: () =>
           himportBinding.coordinator.ensurePrepared(self, definition) ??
           Promise.resolve(),
-        errorHandler: (err) => self.silentEmit("error", err),
+        errorHandler: emitError,
       });
     }
   }
@@ -433,6 +440,16 @@ export function closeHandler(self) {
           );
           self.flushQueue(new MaxRetriesPerRequestError(maxRetriesPerRequest));
         }
+      }
+    }
+
+    if (prevStatus === "connect") {
+      // Only a ready connection hands its commands over to the next one. The
+      // ones sent during the handshake (e.g. INFO or CLIENT ID in a "connect"
+      // listener) would be dropped without ever settling.
+      while (self.commandQueue.length > 0) {
+        const { command } = self.commandQueue.shift();
+        command.reject(abortError(command));
       }
     }
   };
