@@ -595,13 +595,18 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
     if (
       isResp2SubscriberMode(this.condition) &&
-      !Command.checkFlag("VALID_IN_SUBSCRIBER_MODE", command.name)
+      // MULTI is rejected, so the commands of the transaction must not run
+      (command.inTransaction ||
+        !Command.checkFlag("VALID_IN_SUBSCRIBER_MODE", command.name))
     ) {
       command.reject(
         new Error(
           "Connection in subscriber mode, only subscriber commands may be used"
         )
       );
+      // A pipeline is sent once all of its commands have been written. Without
+      // this the others would never be sent, but still wait for their replies.
+      stream?.write("");
       return command.promise;
     }
 

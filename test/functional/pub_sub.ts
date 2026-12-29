@@ -31,6 +31,57 @@ describe("pub/sub", function () {
       });
     });
 
+    it("should not lose replies when a pipeline mixes subscriber commands with others", async () => {
+      const redis = new Redis({ protocol: 2 });
+      await redis.subscribe("foo");
+
+      const [get, ping, reset] = await redis
+        .pipeline()
+        .get("foo")
+        .ping("a")
+        .reset()
+        .exec();
+      expect(get[0].message).to.match(/^Connection in subscriber mode/);
+      expect(ping).to.eql([null, ["pong", "a"]]);
+      expect(reset[0].message).to.match(/^Connection in subscriber mode/);
+
+      expect(await redis.ping("b")).to.eql(["pong", "b"]);
+      expect(await redis.unsubscribe("foo")).to.eql(0);
+      redis.disconnect();
+    });
+
+    it("should not run a part of a transaction", async () => {
+      const redis = new Redis({ protocol: 2 });
+      await redis.subscribe("foo");
+
+      const error = await redis
+        .multi()
+        .unsubscribe("foo")
+        .exec()
+        .catch((err) => err);
+      expect(error.message).to.match(/^Connection in subscriber mode/);
+
+      expect(await redis.ping("a")).to.eql(["pong", "a"]);
+      expect(await redis.subscribe("bar")).to.eql(2);
+      redis.disconnect();
+    });
+
+    it("should not lose replies when an auto pipeline mixes subscriber commands with others", async () => {
+      const redis = new Redis({ protocol: 2, enableAutoPipelining: true });
+      await redis.subscribe("foo");
+
+      const [ping, get] = await Promise.allSettled([
+        redis.ping("a"),
+        redis.get("foo"),
+      ]);
+      expect(ping).to.eql({ status: "fulfilled", value: ["pong", "a"] });
+      expect(get.status).to.eql("rejected");
+
+      expect(await redis.ping("b")).to.eql(["pong", "b"]);
+      expect(await redis.unsubscribe("foo")).to.eql(0);
+      redis.disconnect();
+    });
+
     it("should report being in 'subscriber' mode when subscribed", (done) => {
       const redis = new Redis({ protocol: 2 });
       redis.subscribe("foo", function () {
