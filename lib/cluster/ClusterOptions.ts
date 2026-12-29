@@ -102,34 +102,34 @@ export interface ClusterOptions extends CommanderOptions {
   subscriberNodeRole?: NodeRole | undefined;
 
   /**
-   * When a MOVED or ASK error is received, client will redirect the
-   * command to another node.
-   * This option limits the max redirections allowed to send a command.
+   * Maximum number of retries per command after the initial send.
+   * MOVED, ASK, TRYAGAIN, CLUSTERDOWN and failover retries share this limit.
+   * Set to `0` to disable them. This limit is independent of
+   * `redisOptions.maxRetriesPerRequest` on individual node connections.
    *
    * @default 16
    */
   maxRedirections?: number | undefined;
 
   /**
-   * When an error is received when sending a command (e.g.
-   * "Connection is closed." when the target Redis node is down), client will retry
-   * if `retryDelayOnFailover` is valid delay time (in ms).
+   * Delay in ms before retrying a command when the target connection
+   * closes while the cluster is ready. Set to `0` to disable this retry.
    *
    * @default 100
    */
   retryDelayOnFailover?: number | undefined;
 
   /**
-   * When a CLUSTERDOWN error is received, client will retry
-   * if `retryDelayOnClusterDown` is valid delay time (in ms).
+   * Delay in ms before retrying a command rejected with CLUSTERDOWN.
+   * Set to `0` to disable this retry.
    *
    * @default 100
    */
   retryDelayOnClusterDown?: number | undefined;
 
   /**
-   * When a TRYAGAIN error is received, client will retry
-   * if `retryDelayOnTryAgain` is valid delay time (in ms).
+   * Delay in ms before retrying a command rejected with TRYAGAIN.
+   * A delay of `0` still schedules a retry, subject to `maxRedirections`.
    *
    * @default 100
    */

@@ -1251,15 +1251,16 @@ cluster.get("foo", (err, res) => {
       reporting the cluster is ready for handling commands. Otherwise, it will be emitted immediately after "connect" is emitted.
     - `scaleReads`: Config where to send the read queries. See below for more details.
     - `subscriberNodeRole`: Configure which node roles may be selected for the dedicated classic Pub/Sub subscriber connection. See below for more details.
-    - `maxRedirections`: When a cluster related error (e.g. `MOVED`, `ASK` and `CLUSTERDOWN` etc.) is received, the client will redirect the
-      command to another node. This option limits the max redirections allowed when sending a command. The default value is `16`.
-    - `retryDelayOnFailover`: If the target node is disconnected when sending a command,
-      ioredis will retry after the specified delay. The default value is `100`. You should make sure `retryDelayOnFailover * maxRedirections > cluster-node-timeout`
-      to insure that no command will fail during a failover.
-    - `retryDelayOnClusterDown`: When a cluster is down, all commands will be rejected with the error of `CLUSTERDOWN`. If this option is a number (by default, it is `100`), the client
-      will resend the commands after the specified time (in ms).
-    - `retryDelayOnTryAgain`: If this option is a number (by default, it is `100`), the client
-      will resend the commands rejected with `TRYAGAIN` error after the specified time (in ms).
+    - `maxRedirections`: A command can be retried up to `16` times by default after the initial send.
+      `MOVED`, `ASK`, `TRYAGAIN`, `CLUSTERDOWN` and failover retries share this limit. Set it to `0` to disable all of these retries.
+      `redisOptions.maxRetriesPerRequest` separately controls when each node connection rejects queued commands during reconnection.
+    - `retryDelayOnFailover`: Delay in ms before retrying a command when the target connection closes while the cluster is ready
+      (default `100`). Set it to `0` to disable this retry. To allow time for failover, use
+      `retryDelayOnFailover * maxRedirections > cluster-node-timeout`.
+    - `retryDelayOnClusterDown`: Delay in ms before retrying a command rejected with `CLUSTERDOWN` (default `100`).
+      Set it to `0` to disable this retry.
+    - `retryDelayOnTryAgain`: Delay in ms before retrying a command rejected with `TRYAGAIN` (default `100`).
+      A delay of `0` still schedules a retry. The delay options take numbers. Passing `null` in JavaScript also schedules a retry for `TRYAGAIN`.
     - `retryDelayOnMoved`: By default, this value is `0` (in ms), which means when a `MOVED` error is received, the client will resend
       the command instantly to the node returned together with the `MOVED` error. However, sometimes it takes time for a cluster to become
       state stabilized after a failover, so adding a delay before resending can prevent a ping pong effect.
