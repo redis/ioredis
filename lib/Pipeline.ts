@@ -8,6 +8,7 @@ import Command from "./Command";
 import { Callback, PipelineWriteableStream } from "./types";
 import { constants } from "buffer";
 import { noop } from "./utils";
+import { kExec } from "./autoPipelining";
 import { getNodeKey } from "./cluster/util";
 import Commander from "./utils/Commander";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
@@ -371,6 +372,17 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
       pipelineSlot = generateMultiWithNodes(this.redis, sampleKeys);
 
       if (pipelineSlot < 0) {
+        // The keys of an auto pipeline were served by the same nodes when they
+        // were batched, so the slot table has changed since then. The caller
+        // didn't choose this batch, so send its commands on their own.
+        if (this[kExec]) {
+          this.replyPending = this._queue.length;
+          for (const command of this._queue) {
+            command.pipelineIndex = undefined;
+            this.redis.sendCommand(command);
+          }
+          return this.promise;
+        }
         this.reject(
           new Error(
             "All keys in the pipeline should belong to the same slots allocation group"
