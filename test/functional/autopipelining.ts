@@ -370,4 +370,31 @@ describe("autoPipelining for single node", () => {
 
     expect(redis.autoPipelineQueueSize).to.eql(2);
   });
+
+  it("should run a transaction without pipeline", async () => {
+    const redis = new Redis({ enableAutoPipelining: true });
+    const multi = redis.multi({ pipeline: false });
+    redis.hset("foo", "field", "bar");
+    redis.hgetall("foo");
+    const exec = redis.exec();
+
+    expect(await multi).to.eql("OK");
+    expect(await exec).to.eql([
+      [null, 1],
+      [null, ["field", "bar"]],
+    ]);
+    expect(await redis.exists("foo")).to.eql(1);
+  });
+
+  it("should run a transaction without pipeline when its commands are awaited", async () => {
+    const redis = new Redis({ enableAutoPipelining: true });
+    await redis.multi({ pipeline: false });
+    await redis.hset("foo", "field", "bar");
+    await redis.hgetall("foo");
+
+    expect(await redis.exec()).to.eql([
+      [null, 1],
+      [null, ["field", "bar"]],
+    ]);
+  });
 });
