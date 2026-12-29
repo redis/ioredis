@@ -2,7 +2,7 @@ import { expect, use } from "chai";
 import * as calculateKeySlot from "../../../lib/utils/calculateSlot";
 
 import { default as Cluster } from "../../../lib/cluster";
-import MockServer from "../../helpers/mock_server";
+import MockServer, { MockServerHandler } from "../../helpers/mock_server";
 
 use(require("chai-as-promised"));
 
@@ -11,10 +11,8 @@ use(require("chai-as-promised"));
   Instead foo1 and foo2 are usually served by different nodes in a 3-nodes cluster.
 */
 describe("autoPipelining for cluster", () => {
-  function changeSlot(cluster, from, to) {
-    cluster.slots[from] = cluster.slots[to];
-    cluster._groupsBySlot[from] = cluster._groupsBySlot[to];
-  }
+  const crossSlotError =
+    "All the keys in a pipeline command should belong to the same slot";
 
   beforeEach(() => {
     const slotTable = [
@@ -624,31 +622,19 @@ describe("autoPipelining for cluster", () => {
     const cluster = new Cluster(hosts, { enableAutoPipelining: true });
     await new Promise((resolve) => cluster.once("connect", resolve));
 
-    const promise1 = cluster.set("foo1", "bar");
-    const promise2 = cluster.set("foo5", "bar");
-    const promise3 = cluster.set("foo2", "bar");
-    const promise4 = cluster.set("foo6", "bar");
+    const results = await Promise.allSettled([
+      cluster.set("foo1", "bar"),
+      cluster.set("foo5", "bar"),
+      cluster.set("foo2", "bar"),
+      cluster.set("foo6", "bar"),
+      // Add a cross-slot command to both pipelines to induce a failure
+      cluster.mget("foo1", "foo2"),
+      cluster.mget("foo2", "foo1"),
+    ]);
 
-    // Override slots to induce a failure
-    const key1Slot = calculateKeySlot("foo1");
-    const key2Slot = calculateKeySlot("foo2");
-    const key5Slot = calculateKeySlot("foo5");
-
-    changeSlot(cluster, key1Slot, key2Slot);
-    changeSlot(cluster, key2Slot, key5Slot);
-
-    await expect(promise1).to.eventually.be.rejectedWith(
-      "All keys in the pipeline should belong to the same slots allocation group"
-    );
-    await expect(promise2).to.eventually.be.rejectedWith(
-      "All keys in the pipeline should belong to the same slots allocation group"
-    );
-    await expect(promise3).to.eventually.be.rejectedWith(
-      "All keys in the pipeline should belong to the same slots allocation group"
-    );
-    await expect(promise4).to.eventually.be.rejectedWith(
-      "All keys in the pipeline should belong to the same slots allocation group"
-    );
+    for (const result of results) {
+      expect(result).to.have.nested.property("reason.message", crossSlotError);
+    }
 
     cluster.disconnect();
   });
@@ -660,18 +646,10 @@ describe("autoPipelining for cluster", () => {
       let err1, err2, err3, err4;
 
       function cb() {
-        expect(err1.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
-        expect(err2.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
-        expect(err3.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
-        expect(err4.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
+        expect(err1.message).to.eql(crossSlotError);
+        expect(err2.message).to.eql(crossSlotError);
+        expect(err3.message).to.eql(crossSlotError);
+        expect(err4.message).to.eql(crossSlotError);
         expect(cluster.autoPipelineQueueSize).to.eql(0);
 
         cluster.disconnect();
@@ -720,12 +698,9 @@ describe("autoPipelining for cluster", () => {
 
       expect(cluster.autoPipelineQueueSize).to.eql(4);
 
-      // Override slots to induce a failure
-      const key1Slot = calculateKeySlot("foo1");
-      const key2Slot = calculateKeySlot("foo2");
-      const key5Slot = calculateKeySlot("foo5");
-      changeSlot(cluster, key1Slot, key2Slot);
-      changeSlot(cluster, key2Slot, key5Slot);
+      // Add a cross-slot command to both pipelines to induce a failure
+      cluster.mget("foo1", "foo2", () => {});
+      cluster.mget("foo2", "foo1", () => {});
     });
   });
 
@@ -740,12 +715,8 @@ describe("autoPipelining for cluster", () => {
 
       process.once("uncaughtException", (err) => {
         expect(err.message).to.eql("ERROR");
-        expect(err1.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
-        expect(err5.message).to.eql(
-          "All keys in the pipeline should belong to the same slots allocation group"
-        );
+        expect(err1.message).to.eql(crossSlotError);
+        expect(err5.message).to.eql(crossSlotError);
 
         for (const listener of listeners) {
           process.on("uncaughtException", listener);
@@ -770,9 +741,8 @@ describe("autoPipelining for cluster", () => {
 
       expect(cluster.autoPipelineQueueSize).to.eql(3);
 
-      const key1Slot = calculateKeySlot("foo1");
-      const key2Slot = calculateKeySlot("foo2");
-      changeSlot(cluster, key1Slot, key2Slot);
+      // Add a cross-slot command to the first pipeline to induce a failure
+      cluster.mget("foo1", "foo2", () => {});
     });
   });
 
@@ -856,20 +826,24 @@ describe("autoPipelining for cluster", () => {
 });
 
 describe("autoPipelining for cluster: redirected commands", () => {
-  const slotTable = [
-    [0, 12181, ["127.0.0.1", 30001]],
-    [12182, 16383, ["127.0.0.1", 30002]],
-  ];
+  let slotTable: any[];
   const fooSlot = calculateKeySlot("foo");
 
-  function serve(port: number, handler: (argv: string[]) => any) {
-    return new MockServer(port, (argv) => {
+  function serve(port: number, handler: MockServerHandler) {
+    return new MockServer(port, (argv, socket, flags) => {
       if (argv[0] === "cluster" && argv[1] === "SLOTS") {
         return slotTable;
       }
-      return handler(argv);
+      return handler(argv, socket, flags);
     });
   }
+
+  beforeEach(() => {
+    slotTable = [
+      [0, 12181, ["127.0.0.1", 30001]],
+      [12182, 16383, ["127.0.0.1", 30002]],
+    ];
+  });
 
   it("recovers a moved read batched with a successful write", async () => {
     let incrsOnOldOwner = 0;
@@ -933,6 +907,50 @@ describe("autoPipelining for cluster: redirected commands", () => {
         { status: "fulfilled", value: "bar" },
         { status: "fulfilled", value: "stays" },
       ]);
+    } finally {
+      cluster.disconnect();
+    }
+  });
+
+  it("does not fail commands batched before their slots were refreshed", async () => {
+    let replyToFirst: () => void;
+    let incrs = 0;
+    serve(30001, (argv) => {
+      if (argv[0] === "get" && argv[1] === "foo") {
+        return "bar";
+      }
+    });
+    const oldOwner = serve(30002, (argv, socket, flags) => {
+      if (argv[0] === "get" && argv[1] === "y") {
+        flags.hang = true;
+        replyToFirst = () => oldOwner.write(socket, "first");
+      }
+      if (argv[0] === "incr") {
+        return ++incrs;
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: "30001" }], {
+      enableAutoPipelining: true,
+    });
+    try {
+      await new Promise((resolve) => cluster.once("ready", resolve));
+      const first = cluster.get("y");
+      while (!replyToFirst) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      // These wait for the running pipeline, and foo moves in the meantime.
+      const batched = Promise.all([cluster.get("foo"), cluster.incr("a")]);
+      slotTable = [
+        [0, fooSlot, ["127.0.0.1", 30001]],
+        [fooSlot + 1, 16383, ["127.0.0.1", 30002]],
+      ];
+      await new Promise((resolve) => cluster.refreshSlotsCache(resolve));
+      replyToFirst();
+
+      expect(await first).to.eql("first");
+      expect(await batched).to.eql(["bar", 1]);
+      expect(incrs).to.eql(1);
     } finally {
       cluster.disconnect();
     }
