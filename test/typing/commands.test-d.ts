@@ -48,9 +48,9 @@ const keys: string | string[] = "key";
 expectType<Promise<number>>(redis.del(keys));
 
 // INCR
-expectType<Promise<number>>(redis.incr("key"));
-expectType<Promise<number>>(redis.incrby("key", 42));
-expectType<Promise<number>>(redis.incrby("key", "42"));
+expectType<Promise<number | string>>(redis.incr("key"));
+expectType<Promise<number | string>>(redis.incrby("key", 42));
+expectType<Promise<number | string>>(redis.incrby("key", "42"));
 expectType<Promise<string>>(redis.incrbyfloat("key", "42"));
 
 // MGET
@@ -147,8 +147,8 @@ expectType<Promise<Buffer[] | null>>(
 );
 
 // LPOS
-expectType<Promise<number | null>>(redis.lpos("key", "element"));
-expectType<Promise<number[]>>(
+expectType<Promise<number | string | null>>(redis.lpos("key", "element"));
+expectType<Promise<number[] | string[]>>(
   redis.lpos("key", "element", "RANK", -1, "COUNT", 2)
 );
 

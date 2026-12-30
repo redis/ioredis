@@ -479,10 +479,10 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(N)
    * - _since_: 2.6.0
    */
-  bitcount(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', callback?: Callback<number>): Result<number, Context>;
-  bitcount(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', callback?: Callback<number>): Result<number, Context>;
-  bitcount(key: RedisKey, callback?: Callback<number>): Result<number, Context>;
-  bitcount(key: RedisKey, start: number | string, end: number | string, callback?: Callback<number>): Result<number, Context>;
+  bitcount(key: RedisKey, start: number | string, end: number | string, byte: 'BYTE', callback?: Callback<number | string>): Result<number | string, Context>;
+  bitcount(key: RedisKey, start: number | string, end: number | string, bit: 'BIT', callback?: Callback<number | string>): Result<number | string, Context>;
+  bitcount(key: RedisKey, callback?: Callback<number | string>): Result<number | string, Context>;
+  bitcount(key: RedisKey, start: number | string, end: number | string, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Performs arbitrary bitfield integer operations on strings.
@@ -1449,7 +1449,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 1.0.0
    */
-  decr(key: RedisKey, callback?: Callback<number>): Result<number, Context>;
+  decr(key: RedisKey, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Decrements a number from the integer value of a key. Uses 0 as initial value if the key doesn't exist.
@@ -1457,7 +1457,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 1.0.0
    */
-  decrby(key: RedisKey, decrement: number | string, callback?: Callback<number>): Result<number, Context>;
+  decrby(key: RedisKey, decrement: number | string, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Deletes one or more keys.
@@ -1910,7 +1910,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 2.2.0
    */
-  getbit(key: RedisKey, offset: number | string, callback?: Callback<number>): Result<number, Context>;
+  getbit(key: RedisKey, offset: number | string, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Returns the string value of a key after deleting the key.
@@ -2130,7 +2130,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 2.0.0
    */
-  hincrby(key: RedisKey, field: string | Buffer, increment: number | string, callback?: Callback<number>): Result<number, Context>;
+  hincrby(key: RedisKey, field: string | Buffer, increment: number | string, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Increments the floating point value of a field by a number. Uses 0 as initial value if the field doesn't exist.
@@ -2373,7 +2373,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 1.0.0
    */
-  incr(key: RedisKey, callback?: Callback<number>): Result<number, Context>;
+  incr(key: RedisKey, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Increments the integer value of a key by a number. Uses 0 as initial value if the key doesn't exist.
@@ -2381,7 +2381,7 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(1)
    * - _since_: 1.0.0
    */
-  incrby(key: RedisKey, increment: number | string, callback?: Callback<number>): Result<number, Context>;
+  incrby(key: RedisKey, increment: number | string, callback?: Callback<number | string>): Result<number | string, Context>;
 
   /**
    * Increment the floating point value of a key by a number. Uses 0 as initial value if the key doesn't exist.
@@ -2664,14 +2664,14 @@ interface RedisCommander<Context extends ClientContext = { type: "default" }> {
    * - _complexity_: O(N) where N is the number of elements in the list, for the average case. When searching for elements near the head or the tail of the list, or when the MAXLEN option is provided, the command may run in constant time.
    * - _since_: 6.0.6
    */
-  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, numMatchesToken: 'COUNT', numMatches: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number[]>): Result<number[], Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, numMatchesToken: 'COUNT', numMatches: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number[]>): Result<number[], Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number | null>): Result<number | null, Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, numMatchesToken: 'COUNT', numMatches: number | string, callback?: Callback<number[]>): Result<number[], Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number | null>): Result<number | null, Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, numMatchesToken: 'COUNT', numMatches: number | string, callback?: Callback<number[]>): Result<number[], Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, callback?: Callback<number | null>): Result<number | null, Context>;
-  lpos(key: RedisKey, element: string | Buffer | number, callback?: Callback<number | null>): Result<number | null, Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, numMatchesToken: 'COUNT', numMatches: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number[] | string[]>): Result<number[] | string[], Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, numMatchesToken: 'COUNT', numMatches: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number[] | string[]>): Result<number[] | string[], Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number | string | null>): Result<number | string | null, Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, numMatchesToken: 'COUNT', numMatches: number | string, callback?: Callback<number[] | string[]>): Result<number[] | string[], Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, lenToken: 'MAXLEN', len: number | string, callback?: Callback<number | string | null>): Result<number | string | null, Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, numMatchesToken: 'COUNT', numMatches: number | string, callback?: Callback<number[] | string[]>): Result<number[] | string[], Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, rankToken: 'RANK', rank: number | string, callback?: Callback<number | string | null>): Result<number | string | null, Context>;
+  lpos(key: RedisKey, element: string | Buffer | number, callback?: Callback<number | string | null>): Result<number | string | null, Context>;
 
   /**
    * Prepends one or more elements to a list. Creates the key if it doesn't exist.

@@ -129,7 +129,7 @@ module.exports = {
     if (matchSubcommand(types, "GET")) return "string[]";
     if (matchSubcommand(types, "SCAN")) return "[cursor: string, elements: string[]]";
   },
-  bitcount: "number",
+  bitcount: "number | string",
   bitfield_ro: "unknown[]",
   bitop: "number",
   bitpos: "number",
@@ -162,8 +162,8 @@ module.exports = {
   },
   copy: "number",
   dbsize: "number",
-  decr: "number",
-  decrby: "number",
+  decr: "number | string",
+  decrby: "number | string",
   del: "number",
   discard: "'OK'",
   dump: "string",
@@ -187,7 +187,7 @@ module.exports = {
   georadius: "unknown[]",
   geosearch: "unknown[]",
   geosearchstore: "number",
-  getbit: "number",
+  getbit: "number | string",
   getdel: "string | null",
   getex: "string | null",
   getrange: "string",
@@ -207,7 +207,7 @@ module.exports = {
   },
   hgetdel: "(string | null)[]",
   hgetex: "(string | null)[]",
-  hincrby: "number",
+  hincrby: "number | string",
   hincrbyfloat: "string",
   hkeys: "string[]",
   hlen: "number",
@@ -255,8 +255,8 @@ module.exports = {
   hrandfield: "string | unknown[] | null",
   hstrlen: "number",
   hvals: "string[]",
-  incr: "number",
-  incrby: "number",
+  incr: "number | string",
+  incrby: "number | string",
   incrbyfloat: "string",
   increx: {
     resp2:
@@ -276,7 +276,9 @@ module.exports = {
       : "string | null";
   },
   lpos: (types) => {
-    return hasToken(types, "COUNT") ? "number[]" : "number | null";
+    return hasToken(types, "COUNT")
+      ? "number[] | string[]"
+      : "number | string | null";
   },
   lpush: "number",
   lpushx: "number",
