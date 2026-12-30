@@ -391,6 +391,7 @@ export default class Command implements Respondable {
   private _commandDeadline?: number;
   private _blockingTimeoutTimer?: NodeJS.Timeout;
   private _blockingDeadline?: number;
+  private _isQueueDeadline = false;
 
   private slot?: number | null;
   private keys?: Array<string | Buffer>;
@@ -611,8 +612,12 @@ export default class Command implements Respondable {
    * When the timeout expires, the command resolves with null (matching Redis behavior).
    * This handles the case of undetectable network failures (e.g., docker network disconnect)
    * where the TCP connection becomes a zombie and no close event fires.
+   *
+   * A deadline set while the command waits in the offline queue only limits
+   * that wait when the command has a finite timeout of its own: the server
+   * starts counting that timeout once the command is written.
    */
-  setBlockingTimeout(ms: number) {
+  setBlockingTimeout(ms: number, inOfflineQueue = false) {
     if (ms <= 0) {
       return;
     }
@@ -625,9 +630,17 @@ export default class Command implements Respondable {
 
     const now = Date.now();
 
+    if (this._isQueueDeadline && !inOfflineQueue && !this.isSettled) {
+      const ownTimeout = this.extractBlockingTimeout();
+      if (typeof ownTimeout === "number" && ownTimeout > 0) {
+        this._blockingDeadline = undefined;
+      }
+    }
+
     // First call: establish absolute deadline
     if (this._blockingDeadline === undefined) {
       this._blockingDeadline = now + ms;
+      this._isQueueDeadline = inOfflineQueue;
     }
 
     // Check if we've already exceeded the deadline

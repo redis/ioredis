@@ -379,6 +379,39 @@ describe("Command", () => {
       clock.restore();
     });
 
+    it("should replace the offline queue deadline with the command's own timeout", async () => {
+      const clock = sinon.useFakeTimers();
+      const command = new Command("blpop", ["key", "1"]);
+
+      command.setBlockingTimeout(100, true);
+      clock.tick(50);
+
+      // Written to the socket: the server now waits up to one second.
+      command.setBlockingTimeout(1100);
+      clock.tick(1099);
+      expect(command.isSettled).to.be.false;
+
+      clock.tick(1);
+      expect(await command.promise).to.be.null;
+
+      clock.restore();
+    });
+
+    it("should keep the offline queue deadline for commands that block forever", async () => {
+      const clock = sinon.useFakeTimers();
+      const command = new Command("blpop", ["key", "0"]);
+
+      command.setBlockingTimeout(100, true);
+      clock.tick(50);
+      command.setBlockingTimeout(100);
+      clock.tick(50);
+
+      expect(command.isSettled).to.be.true;
+      expect(await command.promise).to.be.null;
+
+      clock.restore();
+    });
+
     it("should resolve immediately if deadline has already passed", () => {
       const clock = sinon.useFakeTimers();
       const command = new Command("blpop", ["key", "0"]);

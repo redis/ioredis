@@ -943,6 +943,7 @@ When enabled:
 
 - For commands with a finite timeout (e.g., `blpop("key", 5)`), ioredis sets a client-side deadline based on the command's timeout plus a small grace period (`blockingTimeoutGrace`, default 100ms). If no reply arrives before the deadline, the command resolves with `null`—the same value Redis returns when a blocking command times out normally.
 - For commands that block forever (e.g., `timeout = 0` or `BLOCK 0`), the `blockingTimeout` value is used as a safety net.
+- While a command waits in the offline queue, `blockingTimeout` limits the wait. A finite command timeout is counted from the moment the command is sent.
 
 ### Reconnect on Error
 

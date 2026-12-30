@@ -712,7 +712,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       if (Command.checkFlag("BLOCKING_COMMANDS", command.name)) {
         const offlineTimeout = this.getConfiguredBlockingTimeout();
         if (offlineTimeout !== undefined) {
-          command.setBlockingTimeout(offlineTimeout);
+          command.setBlockingTimeout(offlineTimeout, true);
         }
       }
     } else {

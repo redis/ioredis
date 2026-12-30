@@ -314,6 +314,32 @@ describe("blocking command recovery", function () {
     }
   });
 
+  it("waits for the command's own timeout when it was queued while connecting", async () => {
+    const server = new MockServer(30001, (argv, socket, flags) => {
+      if (argv[0] === "blpop") {
+        flags.hang = true;
+        setTimeout(() => {
+          server.write(socket, ["queue", "job"]);
+        }, 300);
+      }
+    });
+
+    const redis = new Redis({ port: 30001, blockingTimeout: 150 });
+    redis.on("error", () => {});
+
+    try {
+      // Sent before the connection is ready, so it goes through the offline
+      // queue. The reply comes after blockingTimeout, but well within the 2
+      // seconds the server was asked to wait.
+      expect(redis.status).to.equal("connecting");
+      const result = await redis.blpop("queue", 2);
+      expect(result).to.deep.equal(["queue", "job"]);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
   it("uses blockingTimeout for XREAD without BLOCK option", async () => {
     const server = new MockServer(30001, (argv, _socket, flags) => {
       if (argv[0] === "xread") {
