@@ -48,6 +48,9 @@ interface CommandOptions {
   readOnly?: boolean;
 }
 
+// Node schedules delays beyond this limit after just 1 ms.
+const MAX_TIMER_DELAY = 2 ** 31 - 1;
+
 type ArgumentTransformer = (args: any[]) => any[];
 interface FlagMap {
   [flag: string]: { [command: string]: true };
@@ -646,9 +649,15 @@ export default class Command implements Respondable {
 
       this._blockingTimeoutTimer = undefined;
 
+      if (remaining > MAX_TIMER_DELAY) {
+        // Recompute the time left against the original blocking deadline.
+        this.setBlockingTimeout(ms);
+        return;
+      }
+
       // Timeout expired - resolve with null (same as Redis behavior when blocking command times out)
       this.resolve(null);
-    }, remaining);
+    }, Math.min(remaining, MAX_TIMER_DELAY));
   }
 
   /**

@@ -298,6 +298,45 @@ describe("Command", () => {
   });
 
   describe("#setBlockingTimeout()", () => {
+    it("keeps long blocking deadlines across timer boundaries", async () => {
+      const clock = sinon.useFakeTimers();
+      try {
+        const maxDelay = 2 ** 31 - 1;
+        const command = new Command("xread", [
+          "BLOCK",
+          maxDelay + 100,
+          "STREAMS",
+          "k",
+          "$",
+        ]);
+        command.setBlockingTimeout(maxDelay + 100);
+
+        clock.tick(maxDelay);
+        expect(command.isResolved).to.be.false;
+        clock.tick(99);
+        expect(command.isResolved).to.be.false;
+        clock.tick(1);
+        expect(await command.promise).to.be.null;
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it("clears the next timer when a reply arrives during a long wait", async () => {
+      const clock = sinon.useFakeTimers();
+      try {
+        const maxDelay = 2 ** 31 - 1;
+        const command = new Command("blpop", ["key", "0"]);
+        command.setBlockingTimeout(maxDelay + 100);
+        clock.tick(maxDelay);
+        command.resolve(["key", "value"]);
+        expect(await command.promise).to.eql(["key", "value"]);
+        expect(clock.countTimers()).to.equal(0);
+      } finally {
+        clock.restore();
+      }
+    });
+
     it("should resolve command with null when timeout fires", async () => {
       const clock = sinon.useFakeTimers();
       const command = new Command("blpop", ["key", "0"]);
