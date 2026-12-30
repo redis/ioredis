@@ -433,6 +433,8 @@ export default class Command implements Respondable {
           }
           return Buffer.concat([keyPrefixBuffer, key]);
         } else if (isBufferKeyPrefix) {
+          // The prefix introduces a buffer after stringifyArguments() has run.
+          this.bufferMode = true;
           // @ts-expect-error
           return Buffer.concat([options.keyPrefix, Buffer.from(String(key))]);
         }

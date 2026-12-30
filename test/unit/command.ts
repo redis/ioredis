@@ -27,6 +27,21 @@ describe("Command", () => {
       );
     });
 
+    it("should preserve a buffer key prefix when all arguments are strings", () => {
+      const prefix = Buffer.from([0xff]);
+      const command = new Command("get", ["bar"], {
+        // @ts-expect-error keyPrefix also accepts buffers at runtime
+        keyPrefix: prefix,
+      });
+      expect(command.toWritable()).to.eql(
+        Buffer.concat([
+          Buffer.from("*2\r\n$3\r\nget\r\n$4\r\n"),
+          prefix,
+          Buffer.from("bar\r\n"),
+        ])
+      );
+    });
+
     it("should serialize large integer arguments in decimal notation", () => {
       const command = new Command("set", ["key", 10 ** 21]);
       expect(command.args).to.eql(["key", "1000000000000000000000"]);
