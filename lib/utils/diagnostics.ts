@@ -3,6 +3,24 @@ import type {
   MaintenanceNotificationType,
 } from "../maintNotifications/types";
 
+export interface DiagnosticError {
+  category: "network" | "tls" | "auth" | "server" | "other";
+  errorType: string;
+  statusCode?: string;
+}
+
+export interface OperationStart {
+  type: "start";
+  clientId: number;
+  name: string;
+  batchSize?: number;
+}
+
+export interface DisplacedTransport {
+  type: "displaced";
+  clientId: number;
+}
+
 // Client IDs correlate events within this process and must stay out of metric labels.
 export interface DiagnosticEvents {
   "ioredis:connection:ready": { clientId: number; createTimeMs?: number };
@@ -12,15 +30,38 @@ export interface DiagnosticEvents {
     notification: MaintenanceNotificationType | null;
   };
   "ioredis:connection:handoff": { clientId: number };
-  "ioredis:error": {
+  "ioredis:transport":
+    | DisplacedTransport
+    | { type: "closed"; clientId: number; displaced?: DisplacedTransport }
+    | { type: "connected" | "disconnect"; clientId: number }
+    | {
+        type: "error" | "healthcheck";
+        clientId: number;
+        error?: DiagnosticError;
+      };
+  "ioredis:pubsub:message": {
+    clientId: number;
+    direction: "in" | "out";
+    sharded: boolean;
+    channel?: string;
+    db?: number;
+  };
+  "ioredis:stream:delivery": {
+    clientId: number;
+    stream?: string;
+    group?: string;
+    timestamps: number[];
+    db?: number;
+  };
+  "ioredis:operation":
+    | OperationStart
+    | { type: "end"; start: OperationStart; error?: DiagnosticError };
+  "ioredis:error": DiagnosticError & {
     clientId: number;
     internal: boolean;
     retryCount: number;
     db?: number;
     source?: "cluster" | "setup";
-    category: "network" | "tls" | "auth" | "server" | "other";
-    errorType: string;
-    statusCode?: string;
   };
   "ioredis:maintenance": MaintenanceNotification & { clientId?: number };
 }
@@ -59,6 +100,12 @@ export function createDiagnosticChannel<Name extends keyof DiagnosticEvents>(
   return diagnosticsChannel?.channel(name) ?? noopChannel;
 }
 
+// Individual redirects can clear pipelineIndex without changing who owns the result.
+export const redirectedMember = Symbol("redirectedMember");
+export const transportChannel = createDiagnosticChannel("ioredis:transport");
+export const pubsubChannel = createDiagnosticChannel("ioredis:pubsub:message");
+export const streamChannel = createDiagnosticChannel("ioredis:stream:delivery");
+export const operationChannel = createDiagnosticChannel("ioredis:operation");
 export const readyChannel = createDiagnosticChannel("ioredis:connection:ready");
 export const closedChannel = createDiagnosticChannel(
   "ioredis:connection:closed"
@@ -73,6 +120,14 @@ export const errorChannel = createDiagnosticChannel("ioredis:error");
 export const maintenanceChannel = createDiagnosticChannel(
   "ioredis:maintenance"
 );
+
+export function reportTransport(
+  client: object,
+  type: "connected" | "closed" | "disconnect"
+) {
+  if (transportChannel.hasSubscribers)
+    transportChannel.publish({ type, clientId: clientId(client) });
+}
 
 // Named channels are process-wide. Share only the sequence across copies of
 // ioredis so a foreign event cannot resolve to a local client with the same ID.

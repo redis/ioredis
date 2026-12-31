@@ -11,7 +11,13 @@ import {
   WatchError,
 } from "../errors";
 import { CONNECTION_CLOSED_ERROR_MSG } from "./index";
-import { clientId, DiagnosticEvents, errorChannel } from "./diagnostics";
+import {
+  clientId,
+  DiagnosticError,
+  DiagnosticEvents,
+  errorChannel,
+  transportChannel,
+} from "./diagnostics";
 import { PACKAGE_VERSION } from "./version";
 
 // Commands may outlive the connection that sent them. Share one weak reference
@@ -99,11 +105,21 @@ const server = new Set([
   "WRONGTYPE",
 ]);
 
-type ErrorInfo = Pick<
-  DiagnosticEvents["ioredis:error"],
-  "category" | "errorType" | "statusCode"
->;
-function classify(error: Error): ErrorInfo {
+export function transportFailure(
+  client: object,
+  type: "error" | "healthcheck",
+  error?: Error
+) {
+  if (transportChannel.hasSubscribers) {
+    transportChannel.publish({
+      type,
+      clientId: clientId(client),
+      error: error && classify(error),
+    });
+  }
+}
+
+export function classify(error: Error): DiagnosticError {
   if (!(error instanceof Error) || typeof error.message !== "string")
     return { errorType: "unknown", category: "other" };
   if (error instanceof ReplyError) {

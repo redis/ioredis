@@ -1032,7 +1032,17 @@ import { Redis, OpenTelemetry } from "ioredis";
 OpenTelemetry.init({
   metrics: {
     enabled: true,
-    enabledMetricGroups: ["connection-basic", "resiliency"],
+    enabledMetricGroups: [
+      "connection-basic",
+      "resiliency",
+      "connection-advanced",
+      "pubsub",
+      "streaming",
+      "command",
+    ],
+    hidePubSubChannelNames: true,
+    hideStreamNames: true,
+    excludeCommands: ["PING"],
     bucketsConnectionCreateTime: [0.001, 0.005, 0.01, 0.1, 1],
     customAttributes: { service: "checkout" },
   },
@@ -1051,10 +1061,11 @@ Your application manages SDK startup, export, flush and shutdown.
 
 - `metrics.enabled` defaults to `false`. Omitting metrics, disabling them or
   passing an empty group list completes initialization without requesting a meter.
-- `enabledMetricGroups` defaults to both supported groups, `connection-basic`
+- `enabledMetricGroups` defaults to the two groups, `connection-basic`
   and `resiliency`. An explicit list replaces the defaults. Repeated names count
   once and unsupported names throw when enabled.
-- `bucketsConnectionCreateTime` defaults to
+- `bucketsConnectionCreateTime`, `bucketsStreamProcessingDuration` and
+  `bucketsOperationDuration` each default to
   `[0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]` seconds. Supply at least one
   finite, nonnegative boundary in strictly increasing order. The SDK controls aggregation.
 - Only `metrics.customAttributes` can be set per client. Use
@@ -1066,7 +1077,7 @@ Initialization is synchronous. The first success is final for this copy of
 ioredis, including a disabled configuration. Calling again or during setup
 throws. If setup throws, correct the cause and retry.
 
-With either group enabled, ioredis registers clients during construction.
+With any group enabled, ioredis registers clients during construction.
 A lazy client has an identity before its first connection attempt. Only ready
 physical connections, including live `MONITOR` connections, count as active.
 The registry removes clients at `end`. Reconnecting the same client preserves
@@ -1084,6 +1095,10 @@ Existing connections are not enumerated at initialization.
 | `connection-basic` | `redis.client.connection.handoff` | Counter | `{handoff}` | Successful adoptions of a replacement connection |
 | `resiliency` | `redis.client.errors` | Counter | `{error}` | Failed commands, connection errors and handled retries |
 | `resiliency` | `redis.client.maintenance.notifications` | Counter | `{notification}` | Parsed maintenance messages by notification type |
+| `connection-advanced` | `redis.client.connection.closed` | Counter | `{connection}` | Physical transports closed after connecting |
+| `pubsub` | `redis.client.pubsub.messages` | Counter | `{message}` | Successful publishes and incoming message frames |
+| `streaming` | `redis.client.stream.lag` | Histogram | `s` | Age of each delivered stream entry |
+| `command` | `db.client.operation.duration` | Histogram | `s` | Operation duration including queueing and retries |
 
 The `db.client.connection.pool.name` combines the initial endpoint, database and
 a random suffix. It stays stable across `SELECT` and handoffs. The live
@@ -1127,8 +1142,48 @@ inside a successful `EXEC` do not count as rejected commands. A timeout during
 a delayed Cluster retry can still carry the preceding node's attributes.
 An HIMPORT failure before readiness can be counted twice.
 
-Built-in attributes exclude keys, command arguments, credentials and raw error
-messages. Keep secrets and unbounded values out of custom attributes.
+### Opt-in metrics
+
+`connection-advanced` counts a close after transport establishment, even if the
+Redis handshake fails. This relies on the connector signaling a connection or
+returning an already connected stream. A handoff counts the displaced socket
+when it closes and the adopted socket only when it eventually closes.
+`redis.client.connection.close.reason` is `application_close`,
+`healthcheck_failed`, `error` or, when no local cause is known, `server_close`.
+
+`pubsub` counts each acknowledged `PUBLISH` or `SPUBLISH` once, even with zero
+receivers. Each incoming direct, pattern or sharded message frame counts once
+regardless of how many listeners receive it. Pattern messages use the actual
+channel. The metric distinguishes direction (`in` or `out`) and sharded traffic.
+
+`streaming` measures age at delivery for `XREAD` and `XREADGROUP` using the
+milliseconds in each entry ID. Rereads count again. Deleted entries, invalid
+IDs and future timestamps are skipped. Clock skew and producer-assigned IDs
+can distort ages. This histogram does not measure consumer processing time.
+
+Channel, stream and consumer group names can expose data and increase
+cardinality. `hidePubSubChannelNames` and `hideStreamNames` default to `false`.
+They omit the respective built-in labels. The consumer group stays visible
+and the consumer name is omitted. Independent subscribers to
+`ioredis:pubsub:message` and `ioredis:stream:delivery` can still receive names.
+Other keys, message contents, credentials and raw errors are excluded.
+Keep secrets and unbounded values out of custom attributes.
+
+`command` measures from submission through synchronous reply transformation
+or final rejection. Explicit `PIPELINE` and `MULTI` batches each contribute one
+duration with the original batch size. A rejected transaction is a failure.
+Errors returned inside a successful result and a null WATCH result are values.
+Auto-pipelining measures each call separately. With `multi({ pipeline: false })`
+each call is timed separately and may finish at `QUEUED`.
+
+Use case-insensitive `includeCommands` and `excludeCommands` to filter durations.
+Empty lists impose no restriction and exclusions win. Match explicit batches
+by `PIPELINE` or `MULTI`, custom scripts by `EVALSHA` (including fallback) and
+unrecognized commands by `_OTHER`. Internal calls that share the application
+dispatch path, including handshake and topology discovery commands, can also
+appear. The database and available endpoint are captured at submission.
+Durations include retry time but omit retry counts and the final routed peer.
+Only final failures carry error attributes.
 
 ## Offline Queue
 

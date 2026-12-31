@@ -3,6 +3,8 @@ import * as calculateSlot from "./utils/calculateSlot";
 import asCallback from "standard-as-callback";
 import { exists, getKeyIndexes, hasFlag } from "@ioredis/commands";
 import { ArgumentType } from "./Command";
+import { operationChannel, OperationStart } from "./utils/diagnostics";
+import { endOperation, startOperation } from "./utils/operation";
 
 export const kExec = Symbol("exec");
 export const kCallbacks = Symbol("callbacks");
@@ -150,8 +152,16 @@ export function executeWithAutoPipelining(
   functionName: string,
   commandName: string,
   args: ArgumentType[],
-  callback
+  callback,
+  start?: OperationStart
 ) {
+  if (operationChannel.hasSubscribers && !start) {
+    const script = Object.prototype.hasOwnProperty.call(
+      client.scriptsSet,
+      commandName
+    );
+    start = startOperation(client, script ? "evalsha" : commandName);
+  }
   // On cluster mode let's wait for slots to be available
   if (client.isCluster && !client.slots.length) {
     if (client.status === "wait") client.connect().catch(noop);
@@ -159,6 +169,7 @@ export function executeWithAutoPipelining(
       new Promise(function (resolve, reject) {
         client.delayUntilReady((err) => {
           if (err) {
+            if (start) endOperation(start, err);
             reject(err);
             return;
           }
@@ -168,7 +179,8 @@ export function executeWithAutoPipelining(
             functionName,
             commandName,
             args,
-            null
+            null,
+            start
           ).then(resolve, reject);
         });
       }),
@@ -236,10 +248,16 @@ export function executeWithAutoPipelining(
     const command = isDynamicCommand
       ? client[functionName]
       : pipeline[functionName];
-    command.call(pipeline, ...args);
+    try {
+      command.call(pipeline, ...args);
+    } catch (error) {
+      if (start) endOperation(start, error);
+      throw error;
+    }
 
     // An enqueue failure must not leave a callback without a matching result.
     pipeline[kCallbacks].push(function (err: Error | null, value: any) {
+      if (start) endOperation(start, err);
       if (err) {
         reject(err);
         return;

@@ -30,6 +30,7 @@ export default class ClientRegistry {
   private readonly clients = new Map<number, WeakRef<DiagnosticClient>>();
   // Each client owns its options. Identity survives end without retaining the client.
   private readonly identities = new WeakMap<object, ClientIdentity>();
+  private deliveries?: WeakMap<object, ClientAttributes>;
   // Lazy clients may never reach end, even when no gauge is collecting.
   private readonly abandoned = new FinalizationRegistry<number>((id) => {
     this.clients.delete(id);
@@ -65,9 +66,42 @@ export default class ClientRegistry {
     if (identity) identity.parentId = this.identities.get(source)?.parentId;
   }
 
-  getAttributes(id: number): ClientAttributes | undefined {
+  getAttributes(
+    id: number,
+    purpose?: "operation"
+  ): ClientAttributes | undefined {
     const client = this.clients.get(id)?.deref();
-    if (client) return this.attributes(client);
+    if (!client) return;
+    const attributes = this.attributes(client);
+    if (purpose === "operation") {
+      if (isCluster(client)) {
+        attributes.identity = this.identities.get(client.options);
+      } else if (!client.options.sentinels && !client.options.path) {
+        // An operation may start before a socket exists.
+        attributes.host ??= telemetryHost(client.options.host);
+        attributes.port ??= client.options.port;
+      }
+    }
+    return attributes;
+  }
+
+  // A pipeline may deliver successful replies after its connection ends.
+  // Only the pending event keeps its original attribution alive.
+  rememberDelivery(events: { clientId: number }[]): void {
+    try {
+      const attributes = this.getAttributes(events[0].clientId);
+      if (!attributes) return;
+      this.deliveries ??= new WeakMap();
+      for (const event of events) this.deliveries.set(event, attributes);
+    } catch {
+      // Attribution failures must not affect pipeline settlement.
+    }
+  }
+
+  deliveryAttributes(event: {
+    clientId: number;
+  }): ClientAttributes | undefined {
+    return this.deliveries?.get(event) ?? this.getAttributes(event.clientId);
   }
 
   forEachConnected(visit: (attributes: ClientAttributes) => void): void {

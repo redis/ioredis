@@ -16,7 +16,18 @@ import {
   parseMaintenanceNotification,
   type MaintenanceNotification,
 } from "./maintNotifications";
-import { clientId, maintenanceChannel } from "./utils/diagnostics";
+import {
+  captureReply,
+  incoming,
+  QueuedDeliveries,
+  retainReply,
+} from "./utils/delivery";
+import {
+  clientId,
+  maintenanceChannel,
+  pubsubChannel,
+  streamChannel,
+} from "./utils/diagnostics";
 
 const debug = Debug("dataHandler");
 
@@ -82,6 +93,7 @@ export default class DataHandler {
   private onMaintenanceNotification?: (
     notification: MaintenanceNotification
   ) => void | Promise<void>;
+  private queuedDeliveries?: QueuedDeliveries;
   private readonly onData: (data: Buffer) => void;
 
   constructor(private redis: DataHandledable, parserOptions: ParserOptions) {
@@ -128,6 +140,10 @@ export default class DataHandler {
     redis.stream.resume();
   }
 
+  clearQueuedDeliveries() {
+    if (this.queuedDeliveries) this.queuedDeliveries = undefined;
+  }
+
   // Rethrows user listener/transformer exceptions asynchronously so they
   // surface as uncaught exceptions (as with redis-parser in v5) instead of
   // unwinding the decoder mid-parse and tearing down the connection as a
@@ -153,6 +169,8 @@ export default class DataHandler {
       return;
     }
 
+    if (this.queuedDeliveries && item.command.name.toLowerCase() === "exec")
+      this.queuedDeliveries = undefined;
     (err as any).command = {
       name: item.command.name,
       args: Command.redactSensitiveArgs(item.command.name, item.command.args),
@@ -213,7 +231,34 @@ export default class DataHandler {
         // monitoring now so they are not taken as replies to queued commands.
         this.redis.status = "monitoring";
       }
+      const command = item.command as Command;
+      let captured: ReturnType<typeof captureReply>;
+      if (
+        (pubsubChannel.hasSubscribers || streamChannel.hasSubscribers) &&
+        typeof command.name === "string" &&
+        (this.queuedDeliveries || command.name.length >= 4)
+      ) {
+        const name = command.name.toLowerCase();
+        if (
+          name === "multi" &&
+          (reply === "OK" ||
+            (Buffer.isBuffer(reply) && reply.toString() === "OK"))
+        ) {
+          this.queuedDeliveries = { position: 0 };
+        } else {
+          captured = captureReply(
+            this.redis,
+            item,
+            reply,
+            name,
+            this.queuedDeliveries
+          );
+          if (name === "exec" || name === "discard")
+            this.clearQueuedDeliveries();
+        }
+      }
       item.command.resolve(reply);
+      if (captured && command.isResolved) retainReply(command, captured);
     }
   }
 
@@ -357,6 +402,7 @@ export default class DataHandler {
     }
     const replyType = Array.isArray(reply) ? reply[0].toString() : null;
     debug('receive reply "%s" in subscriber mode', replyType);
+    if (pubsubChannel.hasSubscribers) incoming(this.redis, replyType, reply);
 
     switch (replyType) {
       case "message":

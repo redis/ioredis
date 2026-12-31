@@ -45,6 +45,9 @@ import {
 import {
   clientId,
   closedChannel,
+  transportChannel,
+  reportTransport,
+  operationChannel,
   errorChannel,
   handoffChannel,
   readyChannel,
@@ -54,8 +57,10 @@ import {
   rejectCommand,
   reportError,
   setCommandOwner,
+  transportFailure,
 } from "./utils/commandErrors";
 import { WatchError } from "./errors";
+import { sendHelper, startCommand } from "./utils/operation";
 import { getClientRegistry } from "./opentelemetry";
 import {
   traceCommand,
@@ -502,6 +507,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     if (this.options.Connector && errorChannel.hasSubscribers && this.stream) {
       expectedClose.add(this.stream);
     }
+    reportTransport(this, "disconnect");
     if (!reconnect) {
       this.manuallyClosing = true;
     }
@@ -632,6 +638,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    * @ignore
    */
   sendCommand(command: Command, stream?: WriteableStream): unknown {
+    if (operationChannel.hasSubscribers && !isInternalHimportCommand(command))
+      startCommand(this, command);
     if (errorChannel.hasSubscribers) {
       setCommandOwner(command, this);
     }
@@ -801,6 +809,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       }
 
       if (Command.checkFlag("WILL_DISCONNECT", command.name)) {
+        reportTransport(this, "disconnect");
         this.manuallyClosing = true;
       }
 
@@ -877,7 +886,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
    */
   private scrubStaleWatch(): void {
     this.staleWatch = false;
-    this.unwatch().catch(noop);
+    sendHelper(this, "unwatch").catch(noop);
   }
 
   /**
@@ -1237,6 +1246,16 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     this.stream.removeAllListeners("data");
     this.stream.removeAllListeners("error");
     this.stream.removeAllListeners("close");
+    if (transportChannel.hasSubscribers) {
+      // Only this socket loses the usual close handler. Correlate its eventual
+      // close without exposing the socket or retaining its former owner.
+      const id = clientId(this);
+      const displaced = { type: "displaced", clientId: id } as const;
+      transportChannel.publish(displaced);
+      this.stream.once("close", () =>
+        transportChannel.publish({ type: "closed", clientId: id, displaced })
+      );
+    }
     this.stream.destroy();
 
     debug(
@@ -1277,6 +1296,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     transport.stream.once("error", eventHandler.errorHandler(this));
     transport.stream.once("close", eventHandler.closeHandler(this));
     this.dataHandler.rebind(this, this.maintenanceManager?.handle);
+    reportTransport(this, "connected");
     if (handoffChannel.hasSubscribers) {
       handoffChannel.publish({ clientId: clientId(this) });
     }
@@ -1388,6 +1408,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     err: Error,
     options: FlushQueueOptions
   ) {
+    transportFailure(this, "error", err);
     this.flushQueue(err, options);
     this.silentEmit("error", err);
     this.disconnect(true);
@@ -1411,6 +1432,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       case 1:
       case true:
         if (this.status !== "reconnecting") {
+          transportFailure(this, "error", err);
           this.disconnect(true);
         }
         rejectCommand(item, err);
@@ -1420,6 +1442,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           reportError(this, err, { internal: true }, item.select);
         }
         if (this.status !== "reconnecting") {
+          transportFailure(this, "error", err);
           this.disconnect(true);
         }
         if (
