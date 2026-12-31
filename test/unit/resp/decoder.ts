@@ -571,7 +571,9 @@ describe("RESP Decoder", () => {
     });
 
     test("of blob strings (HGETALL)", {
-      toWrite: Buffer.from("%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"),
+      toWrite: Buffer.from(
+        "%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"
+      ),
       replies: [{ a: "foo", b: "barbaz" }],
     });
 
@@ -579,8 +581,131 @@ describe("RESP Decoder", () => {
       typeMapping: {
         [RESP_TYPES.MAP]: Array,
       },
-      toWrite: Buffer.from("%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"),
+      toWrite: Buffer.from(
+        "%2\r\n$1\r\na\r\n$3\r\nfoo\r\n$1\r\nb\r\n$6\r\nbarbaz\r\n"
+      ),
       replies: [["a", "foo", "b", "barbaz"]],
+    });
+
+    test("with verbatim-string __proto__ key as Buffer", {
+      typeMapping: {
+        [RESP_TYPES.VERBATIM_STRING]: Buffer,
+      },
+      toWrite: Buffer.from(
+        "%1\r\n=13\r\ntxt:__proto__\r\n%1\r\n+isAdmin\r\n+t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: "t" },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with verbatim-string __proto__ key as VerbatimString", {
+      typeMapping: {
+        [RESP_TYPES.VERBATIM_STRING]: VerbatimString,
+      },
+      toWrite: Buffer.from(
+        "%1\r\n=13\r\ntxt:__proto__\r\n%1\r\n+isAdmin\r\n+t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: "t" },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with verbatim-string __proto__ key and null value", {
+      typeMapping: {
+        [RESP_TYPES.VERBATIM_STRING]: Buffer,
+      },
+      toWrite: Buffer.from("%1\r\n=13\r\ntxt:__proto__\r\n_\r\n"),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: null,
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with verbatim-string constructor key as Buffer", {
+      typeMapping: {
+        [RESP_TYPES.VERBATIM_STRING]: Buffer,
+      },
+      toWrite: Buffer.from("%1\r\n=15\r\ntxt:constructor\r\n+value\r\n"),
+      replies: [
+        Object.defineProperty({}, "constructor", {
+          value: "value",
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with array __proto__ key", {
+      toWrite: Buffer.from(
+        "%1\r\n*1\r\n+__proto__\r\n%1\r\n+isAdmin\r\n+t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: "t" },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with array containing Buffer __proto__ key", {
+      typeMapping: {
+        [RESP_TYPES.BLOB_STRING]: Buffer,
+      },
+      toWrite: Buffer.from(
+        "%1\r\n*1\r\n$9\r\n__proto__\r\n%1\r\n+isAdmin\r\n+t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: "t" },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with set __proto__ key as Array", {
+      typeMapping: {
+        [RESP_TYPES.SET]: Array,
+      },
+      toWrite: Buffer.from(
+        "%1\r\n~1\r\n+__proto__\r\n%1\r\n+isAdmin\r\n+t\r\n"
+      ),
+      replies: [
+        Object.defineProperty({}, "__proto__", {
+          value: { isAdmin: "t" },
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        }),
+      ],
+    });
+
+    test("with verbatim-string key as Map keeps Buffer key", {
+      typeMapping: {
+        [RESP_TYPES.MAP]: Map,
+        [RESP_TYPES.VERBATIM_STRING]: Buffer,
+      },
+      toWrite: Buffer.from("%1\r\n=13\r\ntxt:__proto__\r\n+value\r\n"),
+      replies: [new Map([[Buffer.from("__proto__"), "value"]])],
     });
   });
 
