@@ -2,6 +2,9 @@ import { EventEmitter } from "events";
 import { ReplyError } from "redis-errors";
 import Command from "../Command";
 import { Debug } from "../utils";
+import { transportFailure } from "../utils/commandErrors";
+import { operationChannel } from "../utils/diagnostics";
+import { operation } from "../utils/operation";
 const debug = Debug("cluster:subscriberGroup:shardedSubscriber:healthCheck");
 
 // Random delay range added before the first PING.
@@ -78,11 +81,13 @@ export default class ShardedSubscriberHealthCheck {
         what,
         this.intervalMs,
       );
+      transportFailure(this.instance, "healthcheck");
       this.instance.disconnect();
       return;
     }
 
     const ping = new Command("PING");
+    if (operationChannel.hasSubscribers) ping[operation] = null;
     this.pendingPing = ping;
     const answered = () => {
       if (this.pendingPing === ping) {

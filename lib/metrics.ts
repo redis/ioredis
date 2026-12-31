@@ -4,6 +4,12 @@ import type { ClientAttributes } from "./ClientRegistry";
 import {
   closedChannel,
   DiagnosticChannel,
+  DiagnosticError,
+  OperationStart,
+  operationChannel,
+  pubsubChannel,
+  streamChannel,
+  transportChannel,
   errorChannel,
   handoffChannel,
   maintenanceChannel,
@@ -13,12 +19,17 @@ import {
 import { PACKAGE_VERSION } from "./utils/version";
 
 const DEFAULT_METRIC_GROUPS = ["connection-basic", "resiliency"] as const;
-const DEFAULT_CONNECTION_BUCKETS = [
-  0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10,
-];
+const METRIC_GROUPS = [
+  ...DEFAULT_METRIC_GROUPS,
+  "connection-advanced",
+  "pubsub",
+  "streaming",
+  "command",
+] as const;
+const DEFAULT_BUCKETS = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10];
 
 /** Metric groups accepted by `OpenTelemetry.init`. */
-export type MetricGroup = typeof DEFAULT_METRIC_GROUPS[number];
+export type MetricGroup = typeof METRIC_GROUPS[number];
 
 /** Low-cardinality attributes such as a service name or deployment region. */
 export type OTelAttributes = Readonly<
@@ -50,6 +61,9 @@ export interface MetricConfig extends ClientMetricConfig {
    * `resiliency` counts maintenance notifications and error events, including
    * handled retries such as `NOSCRIPT` during script fallback. A rejected
    * `EXEC` counts once. Errors inside its result array do not count.
+   * Opt in to physical closes with `connection-advanced`, messages with
+   * `pubsub`, stream entry age with `streaming` and operation duration with
+   * `command`. Explicit batches count once, auto-pipelined calls individually.
    * Repeated groups count once. An empty list disables metrics.
    */
   enabledMetricGroups?: readonly MetricGroup[];
@@ -59,20 +73,33 @@ export interface MetricConfig extends ClientMetricConfig {
    * @default [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]
    */
   bucketsConnectionCreateTime?: readonly number[];
+  /** Stream entry age boundaries in seconds. Same defaults as bucketsConnectionCreateTime. */
+  bucketsStreamProcessingDuration?: readonly number[];
+  /** Operation duration boundaries in seconds. Same defaults as bucketsConnectionCreateTime. */
+  bucketsOperationDuration?: readonly number[];
+  /** Omit channel names from built-in message attributes. Defaults to false. */
+  hidePubSubChannelNames?: boolean;
+  /** Omit stream names, keeping consumer groups. Defaults to false. */
+  hideStreamNames?: boolean;
+  /** Case-insensitive operation names, including PIPELINE and MULTI. Empty includes all. */
+  includeCommands?: readonly string[];
+  /** Case-insensitive exclusions take priority. Empty excludes nothing. */
+  excludeCommands?: readonly string[];
 }
 
-function normalizeConnectionBuckets(
-  input: readonly number[] = DEFAULT_CONNECTION_BUCKETS
+function normalizeBuckets(
+  name: string,
+  input: readonly number[] = DEFAULT_BUCKETS
 ): number[] {
   if (!Array.isArray(input) || input.length === 0) {
-    throw new TypeError("bucketsConnectionCreateTime must be a nonempty array");
+    throw new TypeError(`${name} must be a nonempty array`);
   }
   const buckets = [...input];
   let previous = -Infinity;
   for (const boundary of buckets) {
     if (!Number.isFinite(boundary) || boundary < 0 || boundary <= previous) {
       throw new RangeError(
-        "bucketsConnectionCreateTime must contain strictly increasing, finite, nonnegative seconds"
+        `${name} must contain strictly increasing, finite, nonnegative seconds`
       );
     }
     previous = boundary;
@@ -80,10 +107,52 @@ function normalizeConnectionBuckets(
   return buckets;
 }
 
-const defaults = {
-  "db.system.name": "redis",
-  "redis.client.library": `ioredis:${PACKAGE_VERSION}`,
-};
+function commandFilter(name: string, values: readonly string[] = []) {
+  if (!Array.isArray(values)) throw new TypeError(`${name} must be an array`);
+  const names = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== "string" || !value.trim()) {
+      throw new TypeError(`${name} must contain nonempty command names`);
+    }
+    names.add(value.trim().toUpperCase());
+  }
+  return names;
+}
+
+function settings(config: MetricConfig) {
+  for (const key of ["hideStreamNames", "hidePubSubChannelNames"] as const) {
+    if (config[key] !== undefined && typeof config[key] !== "boolean")
+      throw new TypeError(`${key} must be a boolean`);
+  }
+  return {
+    connection: normalizeBuckets(
+      "bucketsConnectionCreateTime",
+      config.bucketsConnectionCreateTime
+    ),
+    lag: normalizeBuckets(
+      "bucketsStreamProcessingDuration",
+      config.bucketsStreamProcessingDuration
+    ),
+    duration: normalizeBuckets(
+      "bucketsOperationDuration",
+      config.bucketsOperationDuration
+    ),
+    hideStreamNames: config.hideStreamNames,
+    hidePubSubChannelNames: config.hidePubSubChannelNames,
+    include: commandFilter("includeCommands", config.includeCommands),
+    exclude: commandFilter("excludeCommands", config.excludeCommands),
+  };
+}
+
+function errorLabels(error: DiagnosticError) {
+  return {
+    "error.type": error.errorType,
+    "redis.client.errors.category": error.category,
+    ...(error.statusCode && { "db.response.status_code": error.statusCode }),
+  };
+}
+
+const CLIENT_LIBRARY = `ioredis:${PACKAGE_VERSION}`;
 
 function attributeKey(attributes: OTelAttributes): string {
   const parts: string[] = [];
@@ -111,18 +180,16 @@ export default class OTelMetrics {
 
     const groups = new Set<MetricGroup>(enabledMetricGroups);
     for (const group of groups) {
-      if (!DEFAULT_METRIC_GROUPS.includes(group)) {
+      if (!METRIC_GROUPS.includes(group)) {
         throw new TypeError(`Unsupported metric group: ${group}`);
       }
     }
 
-    const buckets = normalizeConnectionBuckets(
-      config.bucketsConnectionCreateTime
-    );
+    const options = settings(config);
     const provider = config.meterProvider ?? api.metrics;
     return new OTelMetrics(
       groups,
-      buckets,
+      options,
       { ...config.customAttributes },
       provider.getMeter("ioredis", PACKAGE_VERSION) as Meter
     );
@@ -130,28 +197,37 @@ export default class OTelMetrics {
 
   private constructor(
     private readonly groups: ReadonlySet<MetricGroup>,
-    private readonly buckets: number[],
+    private readonly options: ReturnType<typeof settings>,
     private readonly customAttributes: OTelAttributes,
     private readonly meter: Meter
   ) {}
 
   install(registry: ClientRegistry): void {
-    const { meter, groups, buckets } = this;
+    const { meter, groups, options } = this;
     const cleanup: (() => void)[] = [];
-    function subscribe<T extends { clientId?: number }>(
+    function listen<T>(
       channel: DiagnosticChannel<T>,
-      record: (event: T, client: ClientAttributes) => void
+      record: (event: T) => void
     ) {
       const listener = (event: T) => {
         try {
-          const client = registry.getAttributes(event.clientId);
-          if (client) record(event, client);
+          record(event);
         } catch {
           // Instrumentation failures must not escape diagnostics_channel.
         }
       };
       cleanup.push(() => channel.unsubscribe(listener));
       channel.subscribe(listener);
+    }
+
+    function subscribe<T extends { clientId?: number }>(
+      channel: DiagnosticChannel<T>,
+      record: (event: T, client: ClientAttributes) => void
+    ) {
+      listen(channel, (event) => {
+        const client = registry.getAttributes(event.clientId);
+        if (client) record(event, client);
+      });
     }
 
     try {
@@ -169,7 +245,7 @@ export default class OTelMetrics {
             unit: "s",
             description:
               "Time taken to create a new connection to the Redis server",
-            advice: { explicitBucketBoundaries: buckets },
+            advice: { explicitBucketBoundaries: options.connection },
           }
         );
         const relaxed = meter.createUpDownCounter(
@@ -238,6 +314,168 @@ export default class OTelMetrics {
         connectionCount.addCallback(observe);
       }
 
+      if (groups.has("connection-advanced")) {
+        const closed = meter.createCounter("redis.client.connection.closed", {
+          unit: "{connection}",
+          description: "Number of connected physical transports that closed",
+        });
+        // Socket addresses may already be gone at close. Only a displaced
+        // socket can outlive a replacement with the same client identity.
+        const connections = new WeakMap<
+          object,
+          {
+            client: ClientAttributes;
+            reason?: string;
+            error?: DiagnosticError;
+          }
+        >();
+        listen(transportChannel, (event) => {
+          const displaced =
+            event.type === "closed" ? event.displaced : undefined;
+          const client = displaced
+            ? undefined
+            : registry.getAttributes(event.clientId);
+          const key = displaced || client?.identity;
+          if (!key) return;
+          if (event.type === "connected") {
+            connections.set(key, { client });
+            return;
+          }
+          const connection = connections.get(key);
+          if (!connection) return;
+          if (client) connection.client.db = client.db;
+          switch (event.type) {
+            case "displaced":
+              connections.delete(key);
+              connection.reason ??= "application_close";
+              connections.set(event, connection);
+              break;
+            case "disconnect":
+              connection.reason ??= "application_close";
+              break;
+            case "error":
+            case "healthcheck":
+              if (!connection.reason) {
+                connection.reason =
+                  event.type === "error" ? "error" : "healthcheck_failed";
+                connection.error = event.error;
+              }
+              break;
+            case "closed":
+              connections.delete(key);
+              closed.add(
+                1,
+                this.labels(connection.client, {
+                  "redis.client.connection.close.reason":
+                    connection.reason ?? "server_close",
+                  ...(connection.error && errorLabels(connection.error)),
+                })
+              );
+          }
+        });
+      }
+
+      if (groups.has("pubsub")) {
+        const messages = meter.createCounter("redis.client.pubsub.messages", {
+          unit: "{message}",
+          description:
+            "Acknowledged publishes and received Pub/Sub message frames",
+        });
+        listen(pubsubChannel, (event) => {
+          const client = registry.deliveryAttributes(event);
+          if (!client) return;
+          messages.add(
+            1,
+            this.labels(
+              client,
+              {
+                "redis.client.pubsub.message.direction": event.direction,
+                "redis.client.pubsub.sharded": event.sharded,
+                ...(!options.hidePubSubChannelNames &&
+                  event.channel !== undefined && {
+                    "redis.client.pubsub.channel": event.channel,
+                  }),
+              },
+              event.db
+            )
+          );
+        });
+      }
+
+      if (groups.has("streaming")) {
+        const lag = meter.createHistogram("redis.client.stream.lag", {
+          unit: "s",
+          description: "Age of stream entries at delivery",
+          advice: { explicitBucketBoundaries: options.lag },
+        });
+        listen(streamChannel, (event) => {
+          const client = registry.deliveryAttributes(event);
+          if (!client) return;
+          const now = Date.now();
+          const attributes = this.labels(
+            client,
+            {
+              ...(!options.hideStreamNames &&
+                event.stream !== undefined && {
+                  "redis.client.stream.name": event.stream,
+                }),
+              ...(event.group !== undefined && {
+                "redis.client.stream.consumer_group": event.group,
+              }),
+            },
+            event.db
+          );
+          for (const timestamp of event.timestamps) {
+            if (timestamp > now) continue;
+            try {
+              lag.record((now - timestamp) / 1000, attributes);
+            } catch {
+              // One failed observation must not suppress the rest of the read.
+            }
+          }
+        });
+      }
+
+      if (groups.has("command")) {
+        const duration = meter.createHistogram("db.client.operation.duration", {
+          unit: "s",
+          description:
+            "Time spent executing a Redis operation, including queueing and retries",
+          advice: { explicitBucketBoundaries: options.duration },
+        });
+        const pending = new WeakMap<
+          OperationStart,
+          { started: number; client: ClientAttributes }
+        >();
+        listen(operationChannel, (event) => {
+          if (event.type === "start") {
+            if (
+              options.exclude.has(event.name) ||
+              (options.include.size && !options.include.has(event.name))
+            )
+              return;
+            const client = registry.getAttributes(event.clientId, "operation");
+            if (client)
+              pending.set(event, { started: performance.now(), client });
+            return;
+          }
+          const operation = pending.get(event.start);
+          if (!operation) return;
+          pending.delete(event.start);
+          const { name, batchSize } = event.start;
+          duration.record(
+            (performance.now() - operation.started) / 1000,
+            this.labels(operation.client, {
+              "db.operation.name": name,
+              ...(batchSize !== undefined && {
+                "db.operation.batch.size": batchSize,
+              }),
+              ...(event.error && errorLabels(event.error)),
+            })
+          );
+        });
+      }
+
       if (groups.has("resiliency")) {
         const errors = meter.createCounter("redis.client.errors", {
           unit: "{error}",
@@ -264,12 +502,8 @@ export default class OTelMetrics {
             this.labels(
               client,
               {
-                "error.type": event.errorType,
-                "redis.client.errors.category": event.category,
+                ...errorLabels(event),
                 "redis.client.errors.internal": event.internal,
-                ...(event.statusCode && {
-                  "db.response.status_code": event.statusCode,
-                }),
                 // Ordinary failures carry zero in diagnostics and omit the metric attribute.
                 ...(event.retryCount > 0 && {
                   "redis.client.operation.retry_attempts": event.retryCount,
@@ -307,7 +541,8 @@ export default class OTelMetrics {
   ): OTelAttributes {
     const { identity, host, port, customAttributes } = client;
     return {
-      ...defaults,
+      "db.system.name": "redis",
+      "redis.client.library": CLIENT_LIBRARY,
       ...(identity?.pool && {
         "db.client.connection.pool.name": identity.pool,
       }),

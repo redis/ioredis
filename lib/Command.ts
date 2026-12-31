@@ -1,6 +1,7 @@
 import { exists, getKeyIndexes } from "@ioredis/commands";
 import type Redis from "./Redis";
-import { errorChannel } from "./utils/diagnostics";
+import { finishOperation, scriptFallback } from "./utils/operation";
+import { errorChannel, operationChannel } from "./utils/diagnostics";
 import { reportCommandError } from "./utils/commandErrors";
 import * as calculateSlot from "./utils/calculateSlot";
 import asCallback from "standard-as-callback";
@@ -733,6 +734,8 @@ export default class Command implements Respondable {
           reportCommandError(this, err);
         }
         this.isSettled = true;
+        if (operationChannel.hasSubscribers && !this[scriptFallback])
+          finishOperation(this, err);
         if (this.errorStack) {
           reject(optimizeErrorStack(err, this.errorStack.stack, __dirname));
         } else {
@@ -776,6 +779,7 @@ export default class Command implements Respondable {
         resolve(this.transformReply(value));
         this.isResolved = true;
         this.isSettled = true;
+        if (operationChannel.hasSubscribers) finishOperation(this);
       } catch (err) {
         this.reject(err);
       }

@@ -4,7 +4,8 @@ import Pipeline, { kTransaction } from "./Pipeline";
 import { Callback } from "./types";
 import { ChainableCommander } from "./utils/RedisCommander";
 import { traceBatch } from "./tracing";
-import { errorChannel } from "./utils/diagnostics";
+import { finishOperation, operation, startOperation } from "./utils/operation";
+import { errorChannel, operationChannel } from "./utils/diagnostics";
 
 export interface Transaction<Mapping extends "resp2" | "resp3" = "resp2"> {
   pipeline(commands?: unknown[][]): ChainableCommander<Mapping>;
@@ -40,6 +41,19 @@ export function addTransactionSupport(redis) {
     }
     const exec = pipeline.exec;
     pipeline.exec = function (callback: Callback) {
+      if (
+        operationChannel.hasSubscribers &&
+        !this.nodeifiedPromise &&
+        !pipeline[operation]
+      ) {
+        // EXEC may already have been appended by execBuffer().
+        const size = pipeline.length - (this._transactions > 0 ? 1 : 2);
+        pipeline[operation] = startOperation(
+          this.redis,
+          "MULTI",
+          Math.max(size, 0)
+        );
+      }
       // Wait for the cluster to be connected, since we need nodes information before continuing
       if (this.isCluster && !this.redis.slots.length) {
         if (this.redis.status === "wait") this.redis.connect().catch(noop);
@@ -47,6 +61,8 @@ export function addTransactionSupport(redis) {
           new Promise((resolve, reject) => {
             this.redis.delayUntilReady((err) => {
               if (err) {
+                if (operationChannel.hasSubscribers)
+                  finishOperation(pipeline, err);
                 reject(err);
                 return;
               }
@@ -68,30 +84,39 @@ export function addTransactionSupport(redis) {
         return exec.call(pipeline);
       }
 
-      if (errorChannel.hasSubscribers) pipeline[kTransaction] = true;
+      if (errorChannel.hasSubscribers || operationChannel.hasSubscribers)
+        pipeline[kTransaction] = true;
 
       // Count only user commands (exclude MULTI/EXEC wrappers).
       const batchSize = Math.max(pipeline.length - 2, 0);
 
       const execAndUnwrap = () =>
         exec.call(pipeline).then(function (result: any[]): any[] | null {
-          const execResult = result[result.length - 1];
-          if (typeof execResult === "undefined") {
-            throw new Error(
-              "Pipeline cannot be used to send any commands when the `exec()` has been called on it."
-            );
-          }
-          if (execResult[0]) {
-            execResult[0].previousErrors = [];
-            for (let i = 0; i < result.length - 1; ++i) {
-              // A flushed queue rejects every command with the same error object.
-              if (result[i][0] && result[i][0] !== execResult[0]) {
-                execResult[0].previousErrors.push(result[i][0]);
-              }
+          try {
+            const execResult = result[result.length - 1];
+            if (typeof execResult === "undefined") {
+              throw new Error(
+                "Pipeline cannot be used to send any commands when the `exec()` has been called on it."
+              );
             }
-            throw execResult[0];
+            if (execResult[0]) {
+              execResult[0].previousErrors = [];
+              for (let i = 0; i < result.length - 1; ++i) {
+                // A flushed queue rejects every command with the same error object.
+                if (result[i][0] && result[i][0] !== execResult[0]) {
+                  execResult[0].previousErrors.push(result[i][0]);
+                }
+              }
+              throw execResult[0];
+            }
+            const unwrapped = wrapMultiResult(execResult[1]);
+            if (operationChannel.hasSubscribers) finishOperation(pipeline);
+            return unwrapped;
+          } catch (error) {
+            if (operationChannel.hasSubscribers)
+              finishOperation(pipeline, error);
+            throw error;
           }
-          return wrapMultiResult(execResult[1]);
         });
 
       // Trace MULTI as a single batch operation on ioredis:batch.

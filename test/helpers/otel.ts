@@ -31,7 +31,7 @@ export function loadCopy() {
 }
 
 // Restoring the module cache does not remove listeners on Node's shared channels.
-export function trackSubscriptions() {
+export function trackSubscriptions(extra: string[] = []) {
   const sandbox = sinon.createSandbox();
   const independent = sandbox.spy();
   const channels = [
@@ -41,6 +41,7 @@ export function trackSubscriptions() {
     "connection:handoff",
     "error",
     "maintenance",
+    ...extra,
   ].map((name) => channel("ioredis:" + name));
   const subscriptions = channels.map((ch) => {
     // Keep the channel active while spying on subscribe.

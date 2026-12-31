@@ -3,7 +3,12 @@ import Command from "./Command";
 import asCallback from "standard-as-callback";
 import { Callback } from "./types";
 import { reportCommandError } from "./utils/commandErrors";
-import { errorChannel } from "./utils/diagnostics";
+import { finishOperation, operation, scriptFallback } from "./utils/operation";
+import {
+  errorChannel,
+  operationChannel,
+  redirectedMember,
+} from "./utils/diagnostics";
 
 export default class Script {
   private sha: string;
@@ -55,8 +60,11 @@ export default class Script {
 
     const evalsha = new this.Command("evalsha", [this.sha, ...args], options);
 
+    // The first rejection is final only after this fallback decision.
+    if (operationChannel.hasSubscribers) evalsha[scriptFallback] = true;
     evalsha.promise = evalsha.promise.catch((err: Error) => {
       if (err.message.indexOf("NOSCRIPT") === -1) {
+        if (operationChannel.hasSubscribers) finishOperation(evalsha, err);
         throw err;
       }
 
@@ -68,6 +76,12 @@ export default class Script {
       // Resend the same custom evalsha command that gets transformed
       // to an eval in case it's not loaded yet on the connection.
       const resend = new this.Command("evalsha", [this.sha, ...args], options);
+
+      if (operationChannel.hasSubscribers) {
+        if (container.isPipeline) resend[redirectedMember] = true;
+        else resend[operation] = evalsha[operation];
+        evalsha[operation] = undefined;
+      }
 
       const client = container.isPipeline ? container.redis : container;
       return client.sendCommand(resend);

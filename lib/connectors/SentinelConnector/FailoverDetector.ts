@@ -1,3 +1,4 @@
+import { sentinelControl } from "../../utils/delivery";
 import { Debug } from "../../utils";
 import SentinelConnector from "./index";
 import { Sentinel } from "./types";
@@ -42,6 +43,7 @@ export class FailoverDetector {
     const promises: Promise<unknown>[] = [];
 
     for (const sentinel of this.sentinels) {
+      sentinel.client[sentinelControl] = true;
       const promise = sentinel.client.subscribe(CHANNEL_NAME).catch((err) => {
         debug(
           "Failed to subscribe to failover messages on sentinel %s:%s (%s)",

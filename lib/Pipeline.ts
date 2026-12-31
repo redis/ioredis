@@ -9,7 +9,16 @@ import { Callback, PipelineWriteableStream } from "./types";
 import { constants } from "buffer";
 import { noop } from "./utils";
 import { clusterRetry, getNodeKey } from "./cluster/util";
-import { errorChannel } from "./utils/diagnostics";
+import { kExec } from "./autoPipelining";
+import { finishOperation, operation, startOperation } from "./utils/operation";
+import { deliverResult, discardMember } from "./utils/delivery";
+import {
+  errorChannel,
+  operationChannel,
+  pubsubChannel,
+  streamChannel,
+  redirectedMember,
+} from "./utils/diagnostics";
 import { clusterFailure, reportPipelineError } from "./utils/commandErrors";
 import Commander from "./utils/Commander";
 import { interceptHimportPipeline } from "./himport/HimportCoordinator";
@@ -76,6 +85,12 @@ function resendOnRedirection(
     }
     // It is no longer part of this batch's replies, so a closed connection
     // must not abort it as a fragment of a partially answered pipeline.
+    if (
+      operationChannel.hasSubscribers ||
+      pubsubChannel.hasSubscribers ||
+      streamChannel.hasSubscribers
+    )
+      command[redirectedMember] = true;
     command.pipelineIndex = undefined;
     // sendCommand has assigned node.redis by the time a reply arrives.
     command.redirection = { error: err, from: node.redis };
@@ -142,6 +157,8 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
           value[1][i] = cmd.transformReply(value[1][i]);
         } catch (err) {
           value[1][i] = err;
+          if (pubsubChannel.hasSubscribers || streamChannel.hasSubscribers)
+            discardMember(this._queue[position], i);
         }
       }
     }
@@ -262,12 +279,16 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
 
     // Rebuilt batches were observed with their original result indexes.
     const observe = errorChannel.hasSubscribers && this._queue === queue;
+    const delivery =
+      pubsubChannel.hasSubscribers || streamChannel.hasSubscribers;
     let ignoredCount = 0;
     for (let i = 0; i < this._queue.length - ignoredCount; ++i) {
       if (this._queue[i + ignoredCount].ignore) {
         ignoredCount += 1;
       }
       this._result[i] = this._result[i + ignoredCount];
+      if (delivery)
+        deliverResult(this._queue[i + ignoredCount], !this._result[i]?.[0]);
       if (observe && this._result[i]?.[0]) {
         const command = this._queue[i + ignoredCount];
         reportPipelineError(
@@ -278,6 +299,8 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
         );
       }
     }
+    if (operationChannel.hasSubscribers && !this[kTransaction])
+      finishOperation(this);
     this.resolve(this._result.slice(0, this._result.length - ignoredCount));
   }
 
@@ -335,6 +358,11 @@ Pipeline.prototype.execBuffer = deprecate(function () {
   return execBuffer.apply(this, arguments);
 }, "Pipeline#execBuffer: Use Pipeline#exec instead");
 
+function rejectPipeline(pipeline: Pipeline, error: Error) {
+  if (operationChannel.hasSubscribers) finishOperation(pipeline, error);
+  pipeline.reject(error);
+}
+
 // NOTE: To avoid an unhandled promise rejection, this will unconditionally always return this.promise,
 // which always has the rejection handled by standard-as-callback
 // adding the provided rejection callback.
@@ -342,6 +370,15 @@ Pipeline.prototype.execBuffer = deprecate(function () {
 // If a different promise instance were returned, that promise would cause its own unhandled promise rejection
 // errors, even if that promise unconditionally resolved to **the resolved value of** this.promise.
 Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
+  if (
+    operationChannel.hasSubscribers &&
+    !this[kExec] &&
+    !this._transactions &&
+    !this.nodeifiedPromise &&
+    !this[operation]
+  ) {
+    this[operation] = startOperation(this.redis, "PIPELINE", this.length);
+  }
   // Wait for the cluster to be connected, since we need nodes information before continuing
   if (this.isCluster && !this.redis.slots.length) {
     if (this.redis.status === "wait") this.redis.connect().catch(noop);
@@ -353,7 +390,7 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
 
     this.redis.delayUntilReady((err) => {
       if (err) {
-        this.reject(err);
+        rejectPipeline(this, err);
         return;
       }
 
@@ -372,6 +409,7 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
     asCallback(this.promise, callback);
   }
   if (!this._queue.length) {
+    if (operationChannel.hasSubscribers) finishOperation(this);
     this.resolve([]);
   }
   let pipelineSlot: number;
@@ -386,7 +424,8 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
 
       // For each command, check that the keys belong to the same slot
       if (keys.length && calculateSlot.generateMulti(keys) < 0) {
-        this.reject(
+        rejectPipeline(
+          this,
           new Error(
             "All the keys in a pipeline command should belong to the same slot"
           )
@@ -400,7 +439,8 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
       pipelineSlot = generateMultiWithNodes(this.redis, sampleKeys);
 
       if (pipelineSlot < 0) {
-        this.reject(
+        rejectPipeline(
+          this,
           new Error(
             "All keys in the pipeline should belong to the same slots allocation group"
           )
@@ -428,7 +468,7 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
     },
     resume: execPipeline,
     reject(error) {
-      _this.reject(error);
+      rejectPipeline(_this, error);
     },
   });
   if (!himportIntercepted) {
@@ -514,6 +554,8 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
       ) {
         resendOnRedirection(_this.redis as Cluster, command, node);
       }
+      // A replay can time out locally before its wire reply arrives.
+      if (_this.leftRedirections) deliverResult(command, false);
       _this.redis.sendCommand(command, stream, node);
     }
     return _this.promise;

@@ -4,8 +4,12 @@ import Deque = require("denque");
 import { AbortError } from "redis-errors";
 import Command from "../Command";
 import { expectedClose } from "../connectors/AbstractConnector";
-import { rejectCommand, reportError } from "../utils/commandErrors";
-import { clientId, errorChannel } from "../utils/diagnostics";
+import {
+  rejectCommand,
+  reportError,
+  transportFailure,
+} from "../utils/commandErrors";
+import { clientId, errorChannel, reportTransport } from "../utils/diagnostics";
 import { MaxRetriesPerRequestError } from "../errors";
 import { CommandItem, Respondable } from "../types";
 import { Debug, noop, CONNECTION_CLOSED_ERROR_MSG } from "../utils";
@@ -172,6 +176,7 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
       self.resetCommandQueue();
       self.condition.handshake = true;
       self.setStatus("connect");
+      reportTransport(self, "connected");
 
       // The handler must travel with the socket during transport adoption.
       self.dataHandler = new DataHandler(self, {
@@ -264,6 +269,7 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
           return;
         }
         if (err) {
+          transportFailure(self, "healthcheck", err);
           self.recoverFromFatalError(err, err);
         } else if (self.connector.check(info)) {
           if (!finishHandshake()) {
@@ -271,6 +277,7 @@ export function connectHandler(self, flushOfflineQueue: () => void) {
           }
           exports.readyHandler(self, flushOfflineQueue)();
         } else {
+          transportFailure(self, "healthcheck");
           self.disconnect(true);
         }
       });
@@ -373,6 +380,8 @@ function abortTransactionFragments(commandQueue: Deque<CommandItem>) {
 export function closeHandler(self) {
   return function () {
     const prevStatus = self.status;
+    self.dataHandler?.clearQueuedDeliveries();
+    reportTransport(self, "closed");
     if (
       errorChannel.hasSubscribers &&
       self.stream &&
@@ -463,6 +472,7 @@ export function closeHandler(self) {
 export function errorHandler(self) {
   return function (error) {
     debug("error: %s", error);
+    transportFailure(self, "error", error);
     if (errorChannel.hasSubscribers && !expectedClose.has(self.stream)) {
       if (self.stream) expectedClose.add(self.stream);
       reportError(self, error);

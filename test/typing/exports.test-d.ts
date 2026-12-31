@@ -47,7 +47,14 @@ expectAssignable<MaintNotifications>("disabled");
 expectAssignable<MaintEndpointType>("external-fqdn");
 
 declare const meterProvider: MeterProvider;
-const enabledMetricGroups = ["connection-basic", "resiliency"] as const;
+const enabledMetricGroups = [
+  "connection-basic",
+  "resiliency",
+  "connection-advanced",
+  "pubsub",
+  "streaming",
+  "command",
+] as const;
 expectAssignable<readonly MetricGroup[]>(enabledMetricGroups);
 expectNotAssignable<MetricGroup>("unknown");
 const customAttributes: OTelAttributes = {
@@ -60,6 +67,12 @@ const metrics: MetricConfig = {
   meterProvider,
   enabledMetricGroups,
   bucketsConnectionCreateTime: [0.001, 0.1, 1] as const,
+  bucketsOperationDuration: [0.01, 1] as const,
+  bucketsStreamProcessingDuration: [0.5, 2] as const,
+  hidePubSubChannelNames: true,
+  hideStreamNames: true,
+  includeCommands: ["GET", "MULTI"] as const,
+  excludeCommands: ["SET"] as const,
   customAttributes,
 };
 const config: ObservabilityConfig = { metrics };

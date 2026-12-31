@@ -9,7 +9,8 @@ import {
   reportError,
   setCommandOwner,
 } from "../utils/commandErrors";
-import { errorChannel } from "../utils/diagnostics";
+import { sendHelper, startCommand } from "../utils/operation";
+import { errorChannel, operationChannel } from "../utils/diagnostics";
 import { getClientRegistry } from "../opentelemetry";
 import ClusterAllFailedError from "../errors/ClusterAllFailedError";
 import Pipeline from "../Pipeline";
@@ -704,6 +705,7 @@ class Cluster<
    * @ignore
    */
   sendCommand(command: Command, stream?: WriteableStream, node?: any): unknown {
+    if (operationChannel.hasSubscribers) startCommand(this, command);
     if (this.status === "wait") {
       this.connect().catch(noop);
     }
@@ -1047,7 +1049,7 @@ class Cluster<
                   return;
                 }
                 himportBinding.coordinator.allowNextSend(redis, command);
-                redis.asking();
+                sendHelper(redis, "asking");
                 redis.sendCommand(command, stream);
               },
               (error: Error) => {
@@ -1058,7 +1060,7 @@ class Cluster<
             );
           return;
         }
-        redis.asking();
+        sendHelper(redis, "asking");
       }
       redis.sendCommand(command, stream);
     }
