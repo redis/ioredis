@@ -1094,4 +1094,64 @@ describe("cluster:pipeline", () => {
       }
     });
   });
+
+  it("should preserve ASK errors when maxRedirections is 0", async () => {
+    const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];
+    new MockServer(30001, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" || argv[0] === "set") {
+        return new Error("ASK 12182 127.0.0.1:30001");
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: "30001" }], {
+      maxRedirections: 0,
+    });
+    try {
+      const result = await cluster
+        .pipeline()
+        .get("foo")
+        .set("foo", "bar")
+        .exec();
+      expect(result).to.have.lengthOf(2);
+      expect(result[0][0]).to.be.instanceOf(Error);
+      expect(result[0][0].message).to.include("ASK 12182");
+      expect(result[1][0]).to.be.instanceOf(Error);
+      expect(result[1][0].message).to.include("ASK 12182");
+    } finally {
+      cluster.disconnect();
+    }
+  });
+
+  it("should preserve ASK errors when maxRedirections is exhausted", async () => {
+    const slotTable = [[0, 16383, ["127.0.0.1", 30001]]];
+    new MockServer(30001, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" || argv[0] === "set") {
+        return new Error("ASK 12182 127.0.0.1:30001");
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: "30001" }], {
+      maxRedirections: 1,
+    });
+    try {
+      const result = await cluster
+        .pipeline()
+        .get("foo")
+        .set("foo", "bar")
+        .exec();
+      expect(result).to.have.lengthOf(2);
+      expect(result[0][0]).to.be.instanceOf(Error);
+      expect(result[0][0].message).to.include("ASK 12182");
+      expect(result[1][0]).to.be.instanceOf(Error);
+      expect(result[1][0].message).to.include("ASK 12182");
+    } finally {
+      cluster.disconnect();
+    }
+  });
 });
