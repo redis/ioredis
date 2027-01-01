@@ -175,32 +175,32 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
       if (commonError && retriable) {
         const _this = this;
         const errv = commonError.message.split(" ");
-        const queue = this._queue;
-        let inTransaction = false;
-        this._queue = [];
-        for (let i = 0; i < queue.length; ++i) {
-          if (
-            errv[0] === "ASK" &&
-            !inTransaction &&
-            queue[i].name !== "asking" &&
-            (!queue[i - 1] || queue[i - 1].name !== "asking")
-          ) {
-            const asking = new Command("asking");
-            asking.ignore = true;
-            this.sendCommand(asking);
+        const rebuildAndExec = function () {
+          const queue = _this._queue;
+          let inTransaction = false;
+          _this._queue = [];
+          for (let i = 0; i < queue.length; ++i) {
+            if (
+              errv[0] === "ASK" &&
+              !inTransaction &&
+              queue[i].name !== "asking" &&
+              (!queue[i - 1] || queue[i - 1].name !== "asking")
+            ) {
+              const asking = new Command("asking");
+              asking.ignore = true;
+              _this.sendCommand(asking);
+            }
+            queue[i].initPromise();
+            _this.sendCommand(queue[i]);
+            inTransaction = queue[i].inTransaction;
           }
-          queue[i].initPromise();
-          this.sendCommand(queue[i]);
-          inTransaction = queue[i].inTransaction;
-        }
+          _this.exec();
+        };
 
         let matched = true;
         if (typeof this.leftRedirections === "undefined") {
           this.leftRedirections = {};
         }
-        const exec = function () {
-          _this.exec();
-        };
         const cluster = this.redis as Cluster;
         cluster.handleError(commonError, this.leftRedirections, {
           moved: function (slot: number, key: string) {
@@ -218,17 +218,17 @@ class Pipeline extends Commander<{ type: "pipeline" }> {
             cluster._groupsBySlot[slot] =
               cluster._groupsIds[cluster.slots[slot].join(";")];
             cluster.refreshSlotsCache();
-            _this.exec();
+            rebuildAndExec();
           },
           ask: function (_slot: string, key: string) {
             const mapped = cluster["natMapper"](key);
             cluster["connectionPool"].findOrCreate(mapped);
             _this.preferKey = getNodeKey(mapped);
-            _this.exec();
+            rebuildAndExec();
           },
-          tryagain: exec,
-          clusterDown: exec,
-          connectionClosed: exec,
+          tryagain: rebuildAndExec,
+          clusterDown: rebuildAndExec,
+          connectionClosed: rebuildAndExec,
           maxRedirections: () => {
             matched = false;
           },
