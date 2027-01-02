@@ -285,7 +285,161 @@ describe("commandTimeout", () => {
     }
   });
 
-  it("keeps the connection open when a stateless command times out", async () => {
+  it("restores inMulti if the server rejects MULTI with a ReplyError", async () => {
+    const sockets = new Set<unknown>();
+    let hungOnce = false;
+    const server = new MockServer(30008, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        return new Error("NOPERM this user has no permissions to run 'multi'");
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+    });
+
+    const redis = new Redis({
+      port: 30008,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+    });
+    redis.on("error", () => {});
+
+    try {
+      let multiRejected = false;
+      try {
+        await redis.call("MULTI");
+      } catch (err) {
+        multiRejected = err.message.includes("NOPERM");
+      }
+      expect(multiRejected).to.eql(true);
+      expect(redis.condition?.inMulti).to.eql(false);
+
+      let timedOut = false;
+      try {
+        await redis.get("slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+      expect(sockets.size).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("keeps inMulti active when a nested MULTI is rejected with a ReplyError", async () => {
+    const sockets = new Set<unknown>();
+    let multiCount = 0;
+    let hungOnce = false;
+    const server = new MockServer(30009, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        multiCount += 1;
+        if (multiCount === 1) {
+          return "OK";
+        }
+        return new Error("ERR MULTI calls can not be nested");
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "clean_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30009,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.call("MULTI");
+      let nestedRejected = false;
+      try {
+        await redis.call("MULTI");
+      } catch (err) {
+        nestedRejected = err.message.includes("nested");
+      }
+      expect(nestedRejected).to.eql(true);
+      expect(redis.condition?.inMulti).to.eql(true);
+
+      let timedOut = false;
+      try {
+        await redis.call("GET", "slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("clean_value");
+      expect(sockets.size).to.be.greaterThan(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("restores watching if the server rejects WATCH with a ReplyError", async () => {
+    const sockets = new Set<unknown>();
+    let hungOnce = false;
+    const server = new MockServer(30010, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "watch") {
+        return new Error("NOPERM this user has no permissions to run 'watch'");
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+    });
+
+    const redis = new Redis({
+      port: 30010,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+    });
+    redis.on("error", () => {});
+
+    try {
+      let watchRejected = false;
+      try {
+        await redis.call("WATCH", "k");
+      } catch (err) {
+        watchRejected = err.message.includes("NOPERM");
+      }
+      expect(watchRejected).to.eql(true);
+      expect(redis.condition?.watching).to.eql(false);
+
+      let timedOut = false;
+      try {
+        await redis.get("slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+      expect(sockets.size).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("keeps the connection open without scanning commandQueue when a stateless command times out", async () => {
     const sockets = new Set<unknown>();
     let hungOnce = false;
     const server = new MockServer(30004, (argv, socket, flags) => {
@@ -308,6 +462,7 @@ describe("commandTimeout", () => {
     });
     redis.on("error", () => {});
 
+    const peekSpy = sinon.spy(redis.commandQueue, "peekAt");
     try {
       await redis.ping();
       expect(sockets.size).to.eql(1);
@@ -320,7 +475,9 @@ describe("commandTimeout", () => {
       }
       expect(timedOut).to.eql(true);
       expect(sockets.size).to.eql(1);
+      expect(peekSpy.called).to.eql(false);
     } finally {
+      peekSpy.restore();
       redis.disconnect();
       await server.disconnectPromise();
     }

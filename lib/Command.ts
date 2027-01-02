@@ -558,18 +558,17 @@ export default class Command implements Respondable {
     return result;
   }
 
+  setOnCommandTimeout(onTimeout?: () => void) {
+    if (!this.isSettled) {
+      this._onCommandTimeout = onTimeout;
+    }
+  }
+
   /**
    * Set the wait time before terminating the attempt to execute a command
    * and generating an error.
    */
-  setTimeout(
-    ms: number,
-    createTimeoutError?: () => Error,
-    onTimeout?: () => void
-  ) {
-    if (onTimeout) {
-      this._onCommandTimeout = onTimeout;
-    }
+  setTimeout(ms: number, createTimeoutError?: () => Error) {
     if (!this._commandTimeoutTimer) {
       this._commandDeadline = Date.now() + ms;
       this._commandTimeoutTimer = setTimeout(() => {

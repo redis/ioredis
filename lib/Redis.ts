@@ -152,6 +152,11 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   // unguarded. Cleared when a transaction is rejected or when UNWATCH, EXEC,
   // DISCARD, or RESET resets the watch state.
   private staleWatch = false;
+  private statefulTrackers?: {
+    condition: Condition;
+    inMulti: { epoch: number; confirmed: boolean; pending: number };
+    watching: { epoch: number; confirmed: boolean; pending: number };
+  };
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private offlineQueue: Deque;
   private connectionEpoch = 0;
@@ -620,20 +625,15 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     if (typeof this.options.commandTimeout === "number") {
-      const onTimeout = () => this.handleStatefulCommandTimeout(command);
       const policy = this.maintenanceManager?.commandTimeoutPolicy();
       if (policy) {
-        command.setTimeout(
-          policy.timeout,
-          policy.createTimeoutError,
-          onTimeout
-        );
+        command.setTimeout(policy.timeout, policy.createTimeoutError);
         // A command re-entering sendCommand (e.g. resent from
         // prevCommandQueue after a reconnect) already has a running timer,
         // making setTimeout() a no-op; extend its deadline instead.
         command.extendTimeout(policy.timeout, policy.createTimeoutError);
       } else {
-        command.setTimeout(this.options.commandTimeout, undefined, onTimeout);
+        command.setTimeout(this.options.commandTimeout);
       }
     }
 
@@ -706,6 +706,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         );
       }
 
+      command.setOnCommandTimeout(undefined);
+
       this.offlineQueue.push({
         command: command,
         stream: stream,
@@ -750,6 +752,13 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       });
 
       this.trackWatchState(command);
+
+      if (typeof this.options.commandTimeout === "number") {
+        const socket = this.stream;
+        command.setOnCommandTimeout(() =>
+          this.handleStatefulCommandTimeout(command, socket)
+        );
+      }
 
       if (blockingTimeout !== undefined) {
         command.setBlockingTimeout(blockingTimeout);
@@ -835,9 +844,75 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     this.unwatch().catch(noop);
   }
 
+  private getStatefulTrackers(condition: Condition) {
+    if (this.statefulTrackers?.condition !== condition) {
+      this.statefulTrackers = {
+        condition,
+        inMulti: {
+          epoch: 0,
+          confirmed: Boolean(condition.inMulti),
+          pending: 0,
+        },
+        watching: {
+          epoch: 0,
+          confirmed: Boolean(condition.watching),
+          pending: 0,
+        },
+      };
+    }
+    return this.statefulTrackers;
+  }
+
+  private trackStatefulFlag(
+    condition: Condition,
+    key: "inMulti" | "watching",
+    command: Command
+  ): void {
+    const tracker = this.getStatefulTrackers(condition)[key];
+    const epoch = tracker.epoch;
+    tracker.pending += 1;
+    condition[key] = true;
+
+    let settled = false;
+    const resolve = command.resolve;
+    command.resolve = (result: unknown) => {
+      if (!settled && this.condition === condition && tracker.epoch === epoch) {
+        settled = true;
+        tracker.pending = Math.max(0, tracker.pending - 1);
+        tracker.confirmed = true;
+        condition[key] = true;
+      }
+      return resolve(result);
+    };
+
+    const reject = command.reject;
+    command.reject = (err: Error) => {
+      if (!settled && this.condition === condition && tracker.epoch === epoch) {
+        settled = true;
+        if (err instanceof ReplyError) {
+          tracker.pending = Math.max(0, tracker.pending - 1);
+          condition[key] = tracker.confirmed || tracker.pending > 0;
+        }
+      }
+      reject(err);
+    };
+  }
+
+  private clearStatefulFlag(
+    condition: Condition,
+    key: "inMulti" | "watching"
+  ): void {
+    const tracker = this.getStatefulTrackers(condition)[key];
+    tracker.epoch += 1;
+    tracker.confirmed = false;
+    tracker.pending = 0;
+    condition[key] = false;
+  }
+
   /**
-   * Mirrors the server-side watch state of the connection a written command
-   * leaves behind, so a handoff can tell whether it invalidates a WATCH.
+   * Mirrors the server-side transaction and watch state of the connection a
+   * written command leaves behind, so a handoff or command timeout can tell
+   * whether the connection holds an active WATCH or open MULTI.
    */
   private trackWatchState(command: Command): void {
     if (!this.condition) {
@@ -846,26 +921,26 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
 
     switch (command.name.toLowerCase()) {
       case "multi":
-        this.condition.inMulti = true;
+        this.trackStatefulFlag(this.condition, "inMulti", command);
         break;
       case "watch":
         // WATCH queued inside MULTI is rejected by the server and never
         // establishes a watch; any other WATCH does — including one issued
         // before MULTI or after an inline EXEC within a pipeline batch.
         if (!command.inTransaction) {
-          this.condition.watching = true;
+          this.trackStatefulFlag(this.condition, "watching", command);
         }
         break;
       case "unwatch":
-        this.condition.watching = false;
+        this.clearStatefulFlag(this.condition, "watching");
         this.staleWatch = false;
         break;
       case "exec":
       case "discard":
       case "reset":
         // Each of these clears the server-side watch set and open MULTI state.
-        this.condition.watching = false;
-        this.condition.inMulti = false;
+        this.clearStatefulFlag(this.condition, "watching");
+        this.clearStatefulFlag(this.condition, "inMulti");
         this.staleWatch = false;
         break;
     }
@@ -880,13 +955,11 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     return false;
   }
 
-  private handleStatefulCommandTimeout(command: Command): void {
-    if (
-      this.status !== "ready" ||
-      !this.stream ||
-      this.stream.destroyed ||
-      !this.isInCommandQueue(command)
-    ) {
+  private handleStatefulCommandTimeout(
+    command: Command,
+    stream: NetStream
+  ): void {
+    if (this.status !== "ready" || this.stream !== stream || stream.destroyed) {
       return;
     }
     const name = command.name.toLowerCase();
@@ -895,27 +968,29 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       name === "watch" ||
       name === "exec" ||
       name === "discard" ||
-      name === "unwatch";
+      name === "unwatch" ||
+      name === "reset";
     if (
-      this.condition?.inMulti ||
-      this.condition?.watching ||
-      command.inTransaction ||
-      isStateful
+      !this.condition?.inMulti &&
+      !this.condition?.watching &&
+      !command.inTransaction &&
+      !isStateful
     ) {
-      // Abort all in-flight commands before closing so closeHandler does not
-      // preserve abandoned MULTI/WATCH commands or transaction fragments in
-      // prevCommandQueue and replay them on the fresh socket. Keep
-      // this.condition.watching intact until the close listener runs so
-      // MaintenanceManager.handleConnectionClose can detect lost watches.
-      this.flushQueue(
-        new AbortError("Command aborted due to connection close"),
-        {
-          offlineQueue: false,
-          commandQueue: true,
-        }
-      );
-      this.stream.destroy();
+      return;
     }
+    if (!this.isInCommandQueue(command)) {
+      return;
+    }
+    // Abort all in-flight commands before closing so closeHandler does not
+    // preserve abandoned MULTI/WATCH commands or transaction fragments in
+    // prevCommandQueue and replay them on the fresh socket. Keep
+    // this.condition.watching intact until the close listener runs so
+    // MaintenanceManager.handleConnectionClose can detect lost watches.
+    this.flushQueue(new AbortError("Command aborted due to connection close"), {
+      offlineQueue: false,
+      commandQueue: true,
+    });
+    stream.destroy();
   }
 
   private getBlockingTimeoutInMs(command: Command): number | undefined {
