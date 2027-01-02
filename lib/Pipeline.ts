@@ -418,6 +418,17 @@ Pipeline.prototype.exec = function (callback: Callback): Promise<Array<any>> {
       };
     }
 
+    // All commands go to one node. A replica would redirect the writes, and
+    // the reads behind them would then miss what they changed.
+    if (
+      _this.isCluster &&
+      _this._queue.some(
+        (command) => !command.isReadOnly && !isReadOnly(command)
+      )
+    ) {
+      node.to = "master";
+    }
+
     let data = "";
     let buffers: Buffer[];
     const stream: PipelineWriteableStream = {
