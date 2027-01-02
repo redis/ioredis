@@ -1094,4 +1094,57 @@ describe("cluster:pipeline", () => {
       }
     });
   });
+
+  it("should send a pipeline that reads before it writes to the master with scaleReads", async () => {
+    const slotTable = [[0, 16383, ["127.0.0.1", 30001], ["127.0.0.1", 30002]]];
+    let value = "old";
+    const replicaCommands = [];
+    new MockServer(30001, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get") {
+        return value;
+      }
+      if (argv[0] === "set") {
+        value = argv[2];
+        return "OK";
+      }
+    });
+    new MockServer(30002, (argv) => {
+      if (argv[0] === "cluster" && argv[1] === "SLOTS") {
+        return slotTable;
+      }
+      if (argv[0] === "get" || argv[0] === "set") {
+        replicaCommands.push(argv[0]);
+      }
+      if (argv[0] === "get") {
+        return value;
+      }
+      if (argv[0] === "set") {
+        return new Error("MOVED " + calculateSlot("foo") + " 127.0.0.1:30001");
+      }
+    });
+
+    const cluster = new Cluster([{ host: "127.0.0.1", port: 30001 }], {
+      scaleReads: "slave",
+    });
+
+    expect(
+      await cluster.pipeline().get("foo").set("foo", "new").get("foo").exec()
+    ).to.eql([
+      [null, "old"],
+      [null, "OK"],
+      [null, "new"],
+    ]);
+    expect(replicaCommands).to.eql([]);
+
+    expect(await cluster.pipeline().get("foo").get("foo").exec()).to.eql([
+      [null, "new"],
+      [null, "new"],
+    ]);
+    expect(replicaCommands).to.eql(["get", "get"]);
+
+    cluster.disconnect();
+  });
 });
