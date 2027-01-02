@@ -871,8 +871,22 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
   }
 
+  private isInCommandQueue(command: Command): boolean {
+    for (let i = 0; i < this.commandQueue.length; i++) {
+      if (this.commandQueue.peekAt(i)?.command === command) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private handleStatefulCommandTimeout(command: Command): void {
-    if (this.status !== "ready" || !this.stream || this.stream.destroyed) {
+    if (
+      this.status !== "ready" ||
+      !this.stream ||
+      this.stream.destroyed ||
+      !this.isInCommandQueue(command)
+    ) {
       return;
     }
     const name = command.name.toLowerCase();
@@ -882,7 +896,12 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       name === "exec" ||
       name === "discard" ||
       name === "unwatch";
-    if (this.condition?.inMulti || this.condition?.watching || isStateful) {
+    if (
+      this.condition?.inMulti ||
+      this.condition?.watching ||
+      command.inTransaction ||
+      isStateful
+    ) {
       // Abort all in-flight commands before closing so closeHandler does not
       // preserve abandoned MULTI/WATCH commands or transaction fragments in
       // prevCommandQueue and replay them on the fresh socket. Keep

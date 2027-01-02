@@ -231,6 +231,60 @@ describe("commandTimeout", () => {
     }
   });
 
+  it("resets the connection when a command inside a pipelined multi times out", async () => {
+    const sockets = new Set<unknown>();
+    let setCount = 0;
+    const server = new MockServer(30007, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        return "OK";
+      }
+      if (cmd === "set" && argv[1] === "k") {
+        setCount += 1;
+        if (setCount === 1) {
+          flags.hang = true;
+          return;
+        }
+        return "OK";
+      }
+      if (cmd === "exec") {
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "expected_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30007,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      autoResendUnfulfilledCommands: true,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      let failed = false;
+      try {
+        await redis.multi().set("k", "v").exec();
+      } catch (err) {
+        failed = err instanceof Error;
+      }
+      expect(failed).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("expected_value");
+      expect(sockets.size).to.be.greaterThan(1);
+      expect(setCount).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
   it("keeps the connection open when a stateless command times out", async () => {
     const sockets = new Set<unknown>();
     let hungOnce = false;
