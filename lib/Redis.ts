@@ -872,7 +872,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   }
 
   private handleStatefulCommandTimeout(command: Command): void {
-    if (this.status !== "ready" || !this.stream) {
+    if (this.status !== "ready" || !this.stream || this.stream.destroyed) {
       return;
     }
     const name = command.name.toLowerCase();
@@ -885,7 +885,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     if (this.condition?.inMulti || this.condition?.watching || isStateful) {
       // Abort all in-flight commands before closing so closeHandler does not
       // preserve abandoned MULTI/WATCH commands or transaction fragments in
-      // prevCommandQueue and replay them on the fresh socket.
+      // prevCommandQueue and replay them on the fresh socket. Keep
+      // this.condition.watching intact until the close listener runs so
+      // MaintenanceManager.handleConnectionClose can detect lost watches.
       this.flushQueue(
         new AbortError("Command aborted due to connection close"),
         {
@@ -893,10 +895,6 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
           commandQueue: true,
         }
       );
-      if (this.condition) {
-        this.condition.inMulti = false;
-        this.condition.watching = false;
-      }
       this.stream.destroy();
     }
   }

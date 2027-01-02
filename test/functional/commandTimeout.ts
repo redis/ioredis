@@ -108,6 +108,11 @@ describe("commandTimeout", () => {
     });
     redis.on("error", () => {});
 
+    let watchingAtClose = false;
+    redis.once("close", () => {
+      watchingAtClose = Boolean(redis.condition?.watching);
+    });
+
     try {
       await redis.call("WATCH", "watched_key");
       let timedOut = false;
@@ -120,6 +125,7 @@ describe("commandTimeout", () => {
 
       const val = await redis.get("victim");
       expect(val).to.eql("clean_value");
+      expect(watchingAtClose).to.eql(true);
       expect(sockets.size).to.be.greaterThan(1);
     } finally {
       redis.disconnect();
