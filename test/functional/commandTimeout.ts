@@ -482,4 +482,94 @@ describe("commandTimeout", () => {
       await server.disconnectPromise();
     }
   });
+
+  it("aborts offline fragments of an abandoned non-pipelined MULTI while keeping post-EXEC commands", async () => {
+    const sockets = new Set<unknown>();
+    let incrCount = 0;
+    let hungOnce = false;
+    const server = new MockServer(30011, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        return "OK";
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "incr") {
+        incrCount += 1;
+        return incrCount;
+      }
+      if (cmd === "get" && argv[1] === "after") {
+        return "after_ok";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30011,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.multi({ pipeline: false });
+      const slowPromise = redis.get("slow");
+
+      // Wait briefly so the paused offline commands have a later timeout
+      // deadline than the in-flight GET and survive the 10ms reconnect.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Simulate paused writes (as during a maintenance handoff) so the
+      // remaining manual transaction commands and a subsequent stateless read
+      // sit in offlineQueue when the in-flight GET times out.
+      let writePaused = true;
+      (redis as any).maintenanceManager = {
+        isWritePaused: () => writePaused,
+        commandTimeoutPolicy: () => null,
+        handleConnectionClose: () => {
+          writePaused = false;
+          return false;
+        },
+      };
+      const incrPromise = redis.incr("counter");
+      const execPromise = redis.exec();
+      const afterPromise = redis.get("after");
+
+      let slowErr: Error | undefined;
+      try {
+        await slowPromise;
+      } catch (err) {
+        slowErr = err;
+      }
+      expect(slowErr?.message).to.eql("Command timed out");
+
+      let incrErr: Error | undefined;
+      try {
+        await incrPromise;
+      } catch (err) {
+        incrErr = err;
+      }
+      expect(incrErr?.name).to.eql("AbortError");
+
+      let execErr: Error | undefined;
+      try {
+        await execPromise;
+      } catch (err) {
+        execErr = err;
+      }
+      expect(execErr?.name).to.eql("AbortError");
+
+      const afterVal = await afterPromise;
+      expect(afterVal).to.eql("after_ok");
+      expect(incrCount).to.eql(0);
+      expect(sockets.size).to.be.greaterThan(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
 });

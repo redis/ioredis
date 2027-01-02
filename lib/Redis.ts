@@ -955,6 +955,45 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     return false;
   }
 
+  private abortOfflineTransactionFragments(error: Error): void {
+    while (this.offlineQueue.length > 0) {
+      const item = this.offlineQueue.peekFront();
+      const command = item.command as Command;
+      const name = command.name.toLowerCase();
+      if (name === "multi") {
+        break;
+      }
+      this.offlineQueue.shift();
+      command.reject(error);
+      let closedTransaction =
+        name === "exec" || name === "discard" || name === "reset";
+      const pipelineStream =
+        item.stream && "isPipeline" in item.stream && item.stream.isPipeline
+          ? item.stream
+          : null;
+      if (pipelineStream) {
+        while (
+          this.offlineQueue.length > 0 &&
+          this.offlineQueue.peekFront()?.stream === pipelineStream
+        ) {
+          const next = this.offlineQueue.shift();
+          const nextName = next.command.name.toLowerCase();
+          if (
+            nextName === "exec" ||
+            nextName === "discard" ||
+            nextName === "reset"
+          ) {
+            closedTransaction = true;
+          }
+          next.command.reject(error);
+        }
+      }
+      if (closedTransaction) {
+        break;
+      }
+    }
+  }
+
   private handleStatefulCommandTimeout(
     command: Command,
     stream: NetStream
@@ -983,10 +1022,18 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
     // Abort all in-flight commands before closing so closeHandler does not
     // preserve abandoned MULTI/WATCH commands or transaction fragments in
-    // prevCommandQueue and replay them on the fresh socket. Keep
-    // this.condition.watching intact until the close listener runs so
-    // MaintenanceManager.handleConnectionClose can detect lost watches.
-    this.flushQueue(new AbortError("Command aborted due to connection close"), {
+    // prevCommandQueue and replay them on the fresh socket. When an open
+    // manual MULTI is abandoned, also abort any paused offline fragments up to
+    // its closing EXEC/DISCARD/RESET so reconnect does not run them outside
+    // MULTI. Keep this.condition.watching intact until the close listener runs
+    // so MaintenanceManager.handleConnectionClose can detect lost watches.
+    const abortError = new AbortError(
+      "Command aborted due to connection close"
+    );
+    if (this.condition?.inMulti) {
+      this.abortOfflineTransactionFragments(abortError);
+    }
+    this.flushQueue(abortError, {
       offlineQueue: false,
       commandQueue: true,
     });
