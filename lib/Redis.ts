@@ -1,6 +1,6 @@
 import { exists, hasFlag } from "@ioredis/commands";
 import { EventEmitter } from "events";
-import { ReplyError } from "redis-errors";
+import { AbortError, ReplyError } from "redis-errors";
 import asCallback from "standard-as-callback";
 import Cluster from "./cluster";
 import Command from "./Command";
@@ -152,6 +152,11 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
   // unguarded. Cleared when a transaction is rejected or when UNWATCH, EXEC,
   // DISCARD, or RESET resets the watch state.
   private staleWatch = false;
+  private statefulTrackers?: {
+    condition: Condition;
+    inMulti: { epoch: number; confirmed: boolean; pending: number };
+    watching: { epoch: number; confirmed: boolean; pending: number };
+  };
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private offlineQueue: Deque;
   private connectionEpoch = 0;
@@ -331,6 +336,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
             : "legacy",
         handshake: false,
         watching: false,
+        inMulti: false,
       };
 
       const _this = this;
@@ -700,6 +706,8 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         );
       }
 
+      command.setOnCommandTimeout(undefined);
+
       this.offlineQueue.push({
         command: command,
         stream: stream,
@@ -744,6 +752,13 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       });
 
       this.trackWatchState(command);
+
+      if (typeof this.options.commandTimeout === "number") {
+        const socket = this.stream;
+        command.setOnCommandTimeout(() =>
+          this.handleStatefulCommandTimeout(command, socket)
+        );
+      }
 
       if (blockingTimeout !== undefined) {
         command.setBlockingTimeout(blockingTimeout);
@@ -829,9 +844,75 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     this.unwatch().catch(noop);
   }
 
+  private getStatefulTrackers(condition: Condition) {
+    if (this.statefulTrackers?.condition !== condition) {
+      this.statefulTrackers = {
+        condition,
+        inMulti: {
+          epoch: 0,
+          confirmed: Boolean(condition.inMulti),
+          pending: 0,
+        },
+        watching: {
+          epoch: 0,
+          confirmed: Boolean(condition.watching),
+          pending: 0,
+        },
+      };
+    }
+    return this.statefulTrackers;
+  }
+
+  private trackStatefulFlag(
+    condition: Condition,
+    key: "inMulti" | "watching",
+    command: Command
+  ): void {
+    const tracker = this.getStatefulTrackers(condition)[key];
+    const epoch = tracker.epoch;
+    tracker.pending += 1;
+    condition[key] = true;
+
+    let settled = false;
+    const resolve = command.resolve;
+    command.resolve = (result: unknown) => {
+      if (!settled && this.condition === condition && tracker.epoch === epoch) {
+        settled = true;
+        tracker.pending = Math.max(0, tracker.pending - 1);
+        tracker.confirmed = true;
+        condition[key] = true;
+      }
+      return resolve(result);
+    };
+
+    const reject = command.reject;
+    command.reject = (err: Error) => {
+      if (!settled && this.condition === condition && tracker.epoch === epoch) {
+        settled = true;
+        if (err instanceof ReplyError) {
+          tracker.pending = Math.max(0, tracker.pending - 1);
+          condition[key] = tracker.confirmed || tracker.pending > 0;
+        }
+      }
+      reject(err);
+    };
+  }
+
+  private clearStatefulFlag(
+    condition: Condition,
+    key: "inMulti" | "watching"
+  ): void {
+    const tracker = this.getStatefulTrackers(condition)[key];
+    tracker.epoch += 1;
+    tracker.confirmed = false;
+    tracker.pending = 0;
+    condition[key] = false;
+  }
+
   /**
-   * Mirrors the server-side watch state of the connection a written command
-   * leaves behind, so a handoff can tell whether it invalidates a WATCH.
+   * Mirrors the server-side transaction and watch state of the connection a
+   * written command leaves behind, so a handoff or command timeout can tell
+   * whether the connection holds an active WATCH or open MULTI.
    */
   private trackWatchState(command: Command): void {
     if (!this.condition) {
@@ -839,24 +920,124 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     switch (command.name.toLowerCase()) {
+      case "multi":
+        this.trackStatefulFlag(this.condition, "inMulti", command);
+        break;
       case "watch":
         // WATCH queued inside MULTI is rejected by the server and never
         // establishes a watch; any other WATCH does — including one issued
         // before MULTI or after an inline EXEC within a pipeline batch.
         if (!command.inTransaction) {
-          this.condition.watching = true;
+          this.trackStatefulFlag(this.condition, "watching", command);
         }
         break;
       case "unwatch":
+        this.clearStatefulFlag(this.condition, "watching");
+        this.staleWatch = false;
+        break;
       case "exec":
       case "discard":
       case "reset":
-        // Each of these clears the server-side watch set, which also
-        // resolves a watch invalidated by a handoff.
-        this.condition.watching = false;
+        // Each of these clears the server-side watch set and open MULTI state.
+        this.clearStatefulFlag(this.condition, "watching");
+        this.clearStatefulFlag(this.condition, "inMulti");
         this.staleWatch = false;
         break;
     }
+  }
+
+  private isInCommandQueue(command: Command): boolean {
+    for (let i = 0; i < this.commandQueue.length; i++) {
+      if (this.commandQueue.peekAt(i)?.command === command) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private abortOfflineTransactionFragments(error: Error): void {
+    while (this.offlineQueue.length > 0) {
+      const item = this.offlineQueue.peekFront();
+      const command = item.command as Command;
+      const name = command.name.toLowerCase();
+      if (name === "multi") {
+        break;
+      }
+      this.offlineQueue.shift();
+      command.reject(error);
+      let closedTransaction =
+        name === "exec" || name === "discard" || name === "reset";
+      const pipelineStream =
+        item.stream && "isPipeline" in item.stream && item.stream.isPipeline
+          ? item.stream
+          : null;
+      if (pipelineStream) {
+        while (
+          this.offlineQueue.length > 0 &&
+          this.offlineQueue.peekFront()?.stream === pipelineStream
+        ) {
+          const next = this.offlineQueue.shift();
+          const nextName = next.command.name.toLowerCase();
+          if (
+            nextName === "exec" ||
+            nextName === "discard" ||
+            nextName === "reset"
+          ) {
+            closedTransaction = true;
+          }
+          next.command.reject(error);
+        }
+      }
+      if (closedTransaction) {
+        break;
+      }
+    }
+  }
+
+  private handleStatefulCommandTimeout(
+    command: Command,
+    stream: NetStream
+  ): void {
+    if (this.status !== "ready" || this.stream !== stream || stream.destroyed) {
+      return;
+    }
+    const name = command.name.toLowerCase();
+    const isStateful =
+      name === "multi" ||
+      name === "watch" ||
+      name === "exec" ||
+      name === "discard" ||
+      name === "unwatch" ||
+      name === "reset";
+    if (
+      !this.condition?.inMulti &&
+      !this.condition?.watching &&
+      !command.inTransaction &&
+      !isStateful
+    ) {
+      return;
+    }
+    if (!this.isInCommandQueue(command)) {
+      return;
+    }
+    // Abort all in-flight commands before closing so closeHandler does not
+    // preserve abandoned MULTI/WATCH commands or transaction fragments in
+    // prevCommandQueue and replay them on the fresh socket. When an open
+    // manual MULTI is abandoned, also abort any paused offline fragments up to
+    // its closing EXEC/DISCARD/RESET so reconnect does not run them outside
+    // MULTI. Keep this.condition.watching intact until the close listener runs
+    // so MaintenanceManager.handleConnectionClose can detect lost watches.
+    const abortError = new AbortError(
+      "Command aborted due to connection close"
+    );
+    if (this.condition?.inMulti) {
+      this.abortOfflineTransactionFragments(abortError);
+    }
+    this.flushQueue(abortError, {
+      offlineQueue: false,
+      commandQueue: true,
+    });
+    stream.destroy();
   }
 
   private getBlockingTimeoutInMs(command: Command): number | undefined {
