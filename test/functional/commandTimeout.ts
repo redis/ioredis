@@ -462,10 +462,12 @@ describe("commandTimeout", () => {
     });
     redis.on("error", () => {});
 
-    const peekSpy = sinon.spy(redis.commandQueue, "peekAt");
+    let peekSpy: sinon.SinonSpy | undefined;
     try {
       await redis.ping();
       expect(sockets.size).to.eql(1);
+
+      peekSpy = sinon.spy(redis.commandQueue, "peekAt");
 
       let timedOut = false;
       try {
@@ -475,9 +477,10 @@ describe("commandTimeout", () => {
       }
       expect(timedOut).to.eql(true);
       expect(sockets.size).to.eql(1);
+      expect(redis.commandQueue.length).to.eql(1);
       expect(peekSpy.called).to.eql(false);
     } finally {
-      peekSpy.restore();
+      peekSpy?.restore();
       redis.disconnect();
       await server.disconnectPromise();
     }
