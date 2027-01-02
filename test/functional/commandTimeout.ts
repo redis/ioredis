@@ -127,6 +127,104 @@ describe("commandTimeout", () => {
     }
   });
 
+  it("does not replay a timed-out command inside MULTI on reconnect", async () => {
+    const sockets = new Set<unknown>();
+    let incrCount = 0;
+    const server = new MockServer(30005, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        return "OK";
+      }
+      if (cmd === "incr" && argv[1] === "counter") {
+        incrCount += 1;
+        if (incrCount === 1) {
+          flags.hang = true;
+          return;
+        }
+        return incrCount;
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "expected_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30005,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      autoResendUnfulfilledCommands: true,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.call("MULTI");
+      let timedOut = false;
+      try {
+        await redis.call("INCR", "counter");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("expected_value");
+      expect(sockets.size).to.be.greaterThan(1);
+      expect(incrCount).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("does not replay a timed-out MULTI itself on reconnect", async () => {
+    const sockets = new Set<unknown>();
+    let multiCount = 0;
+    const server = new MockServer(30006, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        multiCount += 1;
+        if (multiCount === 1) {
+          flags.hang = true;
+          return;
+        }
+        return "OK";
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "expected_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30006,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      autoResendUnfulfilledCommands: true,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      let timedOut = false;
+      try {
+        await redis.call("MULTI");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("expected_value");
+      expect(sockets.size).to.be.greaterThan(1);
+      expect(multiCount).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
   it("keeps the connection open when a stateless command times out", async () => {
     const sockets = new Set<unknown>();
     let hungOnce = false;

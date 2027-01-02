@@ -1,6 +1,6 @@
 import { exists, hasFlag } from "@ioredis/commands";
 import { EventEmitter } from "events";
-import { ReplyError } from "redis-errors";
+import { AbortError, ReplyError } from "redis-errors";
 import asCallback from "standard-as-callback";
 import Cluster from "./cluster";
 import Command from "./Command";
@@ -883,6 +883,20 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
       name === "discard" ||
       name === "unwatch";
     if (this.condition?.inMulti || this.condition?.watching || isStateful) {
+      // Abort all in-flight commands before closing so closeHandler does not
+      // preserve abandoned MULTI/WATCH commands or transaction fragments in
+      // prevCommandQueue and replay them on the fresh socket.
+      this.flushQueue(
+        new AbortError("Command aborted due to connection close"),
+        {
+          offlineQueue: false,
+          commandQueue: true,
+        }
+      );
+      if (this.condition) {
+        this.condition.inMulti = false;
+        this.condition.watching = false;
+      }
       this.stream.destroy();
     }
   }
