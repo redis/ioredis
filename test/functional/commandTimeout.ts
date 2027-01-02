@@ -34,4 +34,137 @@ describe("commandTimeout", () => {
     redis.disconnect();
     await server.disconnectPromise();
   });
+
+  it("resets the connection when a command times out inside MULTI", async () => {
+    const sockets = new Set<unknown>();
+    let hungOnce = false;
+    const server = new MockServer(30002, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "multi") {
+        return "OK";
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "expected_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30002,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.call("MULTI");
+      let timedOut = false;
+      try {
+        await redis.call("GET", "slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("expected_value");
+      expect(sockets.size).to.be.greaterThan(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("resets the connection when a command times out under active WATCH", async () => {
+    const sockets = new Set<unknown>();
+    let hungOnce = false;
+    const server = new MockServer(30003, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "watch") {
+        return "OK";
+      }
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "get" && argv[1] === "victim") {
+        return "clean_value";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30003,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+      retryStrategy: () => 10,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.call("WATCH", "watched_key");
+      let timedOut = false;
+      try {
+        await redis.call("GET", "slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+
+      const val = await redis.get("victim");
+      expect(val).to.eql("clean_value");
+      expect(sockets.size).to.be.greaterThan(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
+
+  it("keeps the connection open when a stateless command times out", async () => {
+    const sockets = new Set<unknown>();
+    let hungOnce = false;
+    const server = new MockServer(30004, (argv, socket, flags) => {
+      sockets.add(socket);
+      const cmd = argv[0].toLowerCase();
+      if (cmd === "get" && argv[1] === "slow" && !hungOnce) {
+        hungOnce = true;
+        flags.hang = true;
+        return;
+      }
+      if (cmd === "ping") {
+        return "PONG";
+      }
+    });
+
+    const redis = new Redis({
+      port: 30004,
+      commandTimeout: 150,
+      enableReadyCheck: false,
+    });
+    redis.on("error", () => {});
+
+    try {
+      await redis.ping();
+      expect(sockets.size).to.eql(1);
+
+      let timedOut = false;
+      try {
+        await redis.get("slow");
+      } catch (err) {
+        timedOut = err.message === "Command timed out";
+      }
+      expect(timedOut).to.eql(true);
+      expect(sockets.size).to.eql(1);
+    } finally {
+      redis.disconnect();
+      await server.disconnectPromise();
+    }
+  });
 });

@@ -389,6 +389,7 @@ export default class Command implements Respondable {
   private transformed = false;
   private _commandTimeoutTimer?: NodeJS.Timeout;
   private _commandDeadline?: number;
+  private _onCommandTimeout?: () => void;
   private _blockingTimeoutTimer?: NodeJS.Timeout;
   private _blockingDeadline?: number;
 
@@ -561,16 +562,25 @@ export default class Command implements Respondable {
    * Set the wait time before terminating the attempt to execute a command
    * and generating an error.
    */
-  setTimeout(ms: number, createTimeoutError?: () => Error) {
+  setTimeout(
+    ms: number,
+    createTimeoutError?: () => Error,
+    onTimeout?: () => void
+  ) {
+    if (onTimeout) {
+      this._onCommandTimeout = onTimeout;
+    }
     if (!this._commandTimeoutTimer) {
       this._commandDeadline = Date.now() + ms;
       this._commandTimeoutTimer = setTimeout(() => {
         if (!this.isSettled) {
+          const onTimeout = this._onCommandTimeout;
           this.reject(
             createTimeoutError
               ? createTimeoutError()
               : new Error("Command timed out")
           );
+          onTimeout?.();
         }
       }, ms);
     }
@@ -597,11 +607,13 @@ export default class Command implements Respondable {
     this._commandDeadline = deadline;
     this._commandTimeoutTimer = setTimeout(() => {
       if (!this.isSettled) {
+        const onTimeout = this._onCommandTimeout;
         this.reject(
           createTimeoutError
             ? createTimeoutError()
             : new Error("Command timed out")
         );
+        onTimeout?.();
       }
     }, deadline - Date.now());
   }
@@ -697,6 +709,7 @@ export default class Command implements Respondable {
       clearTimeout(existingTimer);
       delete this._commandTimeoutTimer;
     }
+    delete this._onCommandTimeout;
 
     const blockingTimer = this._blockingTimeoutTimer;
     if (blockingTimer) {

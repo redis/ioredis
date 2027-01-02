@@ -331,6 +331,7 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
             : "legacy",
         handshake: false,
         watching: false,
+        inMulti: false,
       };
 
       const _this = this;
@@ -619,15 +620,20 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     if (typeof this.options.commandTimeout === "number") {
+      const onTimeout = () => this.handleStatefulCommandTimeout(command);
       const policy = this.maintenanceManager?.commandTimeoutPolicy();
       if (policy) {
-        command.setTimeout(policy.timeout, policy.createTimeoutError);
+        command.setTimeout(
+          policy.timeout,
+          policy.createTimeoutError,
+          onTimeout
+        );
         // A command re-entering sendCommand (e.g. resent from
         // prevCommandQueue after a reconnect) already has a running timer,
         // making setTimeout() a no-op; extend its deadline instead.
         command.extendTimeout(policy.timeout, policy.createTimeoutError);
       } else {
-        command.setTimeout(this.options.commandTimeout);
+        command.setTimeout(this.options.commandTimeout, undefined, onTimeout);
       }
     }
 
@@ -839,6 +845,9 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
     }
 
     switch (command.name.toLowerCase()) {
+      case "multi":
+        this.condition.inMulti = true;
+        break;
       case "watch":
         // WATCH queued inside MULTI is rejected by the server and never
         // establishes a watch; any other WATCH does — including one issued
@@ -848,14 +857,33 @@ class Redis<ReplyMapping extends ReplyMappingMode = "legacy">
         }
         break;
       case "unwatch":
-      case "exec":
-      case "discard":
-      case "reset":
-        // Each of these clears the server-side watch set, which also
-        // resolves a watch invalidated by a handoff.
         this.condition.watching = false;
         this.staleWatch = false;
         break;
+      case "exec":
+      case "discard":
+      case "reset":
+        // Each of these clears the server-side watch set and open MULTI state.
+        this.condition.watching = false;
+        this.condition.inMulti = false;
+        this.staleWatch = false;
+        break;
+    }
+  }
+
+  private handleStatefulCommandTimeout(command: Command): void {
+    if (this.status !== "ready" || !this.stream) {
+      return;
+    }
+    const name = command.name.toLowerCase();
+    const isStateful =
+      name === "multi" ||
+      name === "watch" ||
+      name === "exec" ||
+      name === "discard" ||
+      name === "unwatch";
+    if (this.condition?.inMulti || this.condition?.watching || isStateful) {
+      this.stream.destroy();
     }
   }
 

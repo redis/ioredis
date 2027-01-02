@@ -49,6 +49,9 @@ export interface Condition {
   // True while the server holds a WATCH for this connection: a WATCH was
   // written and no UNWATCH, EXEC, DISCARD, or RESET has cleared it yet.
   watching: boolean;
+  // True while the server holds an open MULTI transaction for this connection:
+  // a MULTI was written and no EXEC, DISCARD, or RESET has closed it yet.
+  inMulti: boolean;
 }
 
 export type FlushQueueOptions = {
